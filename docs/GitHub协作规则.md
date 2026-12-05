@@ -12,10 +12,19 @@ develop-review ───────┘
 
 | 阶段 | 操作 |
 | --- | --- |
-| 开始任务 | 核对工作区，从最新 `origin/develop` 建立模块分支。已有本地改动时使用独立 worktree。同一个任务继续使用原分支。 |
+| 开始任务 | 在原项目目录执行 `git status --short --branch`，从最新 `origin/develop` 就地新建并切换到模块分支。同一任务可直接切换回已建分支。 |
 | 提交 | 运行受影响的测试，核对暂存区只包含本次任务的文件。在模块分支提交，并附上改动摘要和验证结果。 |
 | 推送与 PR | 经用户授权推送同名远端分支。开模块 PR 时选择 `base=develop`、`head=develop-<模块名>`。检查最新提交的 CI 结果及合并冲突。 |
 | 合并模块 | 推荐把模块 PR squash 到 `develop`，每个任务在集成分支保留一条易读的提交。多个模块 PR 都准备就绪时，以更新后的 `develop` 为基线核对后续 PR 的检查。 |
+
+在同一个项目目录运行以下命令，示例为报名模块。
+
+```bash
+git fetch origin develop
+git switch -c develop-registration origin/develop
+```
+
+也可用 `git checkout -b develop-registration origin/develop` 完成同样的切换。已有本地同名分支且属于本任务时，用 `git switch develop-registration`。只纳入本次任务的文件，工作区其他改动继续保留。Git 因文件重叠拒绝切换时，先处理提示中的文件。
 
 ## 提交消息规范
 
