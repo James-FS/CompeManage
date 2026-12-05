@@ -567,15 +567,15 @@ go tool cover -func=coverage.out
 | `permission_controller.go` | `AssignPermissions` | 参数错误 + 空body + 角色不存在 + 成功(有权限/空权限) + DB错误 |
 | `register_controller.go` | `isValidTime` | 100% (5 cases) |
 | `register_controller.go` | `checkUserIsAdmin` | 100% (true + false + DB error) |
-| `register_controller.go` | `GetRegConfig` | 参数缺失 + 格式错误 + 未找到 + 无配置 + 成功 |
-| `register_controller.go` | `GetRegDetail` | 参数缺失 + 格式错误 + 未找到 |
-| `register_controller.go` | `AuditRegister` | 参数错误 + 非法状态 + 缺原因 + 未找到 + 免审核 + 已审核 + 无权 |
-| `register_controller.go` | `GetMyRegStatus` | 参数缺失 + 格式错误 + 未登录 + DB错误 + 未报名 |
-| `register_controller.go` | `SubmitWork` | 参数错误 + 未登录 + 未找到 + 非成员 |
-| `register_controller.go` | `ResubmitRegistration` | 参数错误 + 未登录 + 未找到 + 已通过 + 配置不存在 + 附件/老师/赛道校验 + 时间校验 |
-| `register_controller.go` | `SubmitRegistration` | 参数错误 + 未登录 + 未找到 + 未配置 + 时间校验 + 赛道/附件/老师校验 + 负责人不存在 + 重复报名 + DB错误 |
-| `register_controller.go` | `GetRegList` | 未登录 |
-| `register_controller.go` | `GetMyRegList` | 未登录 + DB错误 |
+| `register_config.go` | `GetRegConfig` | 参数缺失 + 格式错误 + 未找到 + 无配置 + 成功 |
+| `register_audit.go` | `GetRegDetail` | 参数缺失 + 格式错误 + 未找到 |
+| `register_audit.go` | `AuditRegister` | 参数错误 + 非法状态 + 缺原因 + 未找到 + 免审核 + 已审核 + 无权 |
+| `register_submission.go` | `GetMyRegStatus` | 参数缺失 + 格式错误 + 未登录 + DB错误 + 未报名 |
+| `register_work.go` | `SubmitWork` | 参数错误 + 未登录 + 未找到 + 非成员 |
+| `register_submission.go` | `ResubmitRegistration` | 参数错误 + 未登录 + 未找到 + 已通过 + 配置不存在 + 附件/老师/赛道校验 + 时间校验 |
+| `register_submission.go` | `SubmitRegistration` | 参数错误 + 未登录 + 未找到 + 未配置 + 时间校验 + 赛道/附件/老师校验 + 负责人不存在 + 重复报名 + DB错误 |
+| `register_audit.go` | `GetRegList` | 未登录 |
+| `register_submission.go` | `GetMyRegList` | 未登录 + DB错误 |
 | `register_controller.go` | `GetUserList` | 参数错误 |
 | `statistics_controller.go` | `calcPercent` | 100% (8 cases) |
 | `statistics_controller.go` | `maxInt64` | 100% (6 cases) |

@@ -111,30 +111,22 @@ test('无需指导老师时隐藏填写区，重新报名不提交历史指导�
     members: [{ ...students[0], phone: '13800000001', email: 'a@example.com', is_leader: true }],
   })
   await expect(page.getByText('指导老师信息', { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '选择指导老师', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '添加指导老师', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '确认报名', exact: true }).click()
   await expect.poll(() => state().submitted).toBeTruthy()
   await settleAfterSubmit(page)
   expect(state().submitted.advisor_info).toBeNull()
 })
 
-test('允许填写指导老师时显示选择区，可不选直接报名', async ({ page }) => {
-  const state = await setup(page, { participant_type: 1, need_advisor: '1' })
-  await expect(page.getByRole('button', { name: '选择指导老师', exact: true })).toBeVisible()
-  await fillContact(page)
-  await page.getByPlaceholder('请输入参赛项目名称').fill('可选指导老师项目')
-  await page.getByRole('button', { name: '确认报名', exact: true }).click()
-  await expect.poll(() => state().submitted).toBeTruthy()
-  await settleAfterSubmit(page)
-  expect(state().submitted.advisor_info).toBeNull()
-})
-
-test('指导老师必填时，未选择会阻止报名', async ({ page }) => {
-  const state = await setup(page, { participant_type: 1, need_advisor: '2' })
-  await expect(page.getByRole('button', { name: '选择指导老师', exact: true })).toBeVisible()
-  await fillContact(page)
-  await page.getByPlaceholder('请输入参赛项目名称').fill('必填指导老师项目')
-  await page.getByRole('button', { name: '确认报名', exact: true }).click()
-  await expect(page.getByText('该赛事要求必须选择指导老师', { exact: true })).toBeVisible()
-  expect(state().submitted).toBeUndefined()
-})
+for (const needAdvisor of [1, 2]) {
+  test(`指导老师配置为 ${needAdvisor} 时显示添加入口，未选择也可报名`, async ({ page }) => {
+    const state = await setup(page, { participant_type: 1, need_advisor: needAdvisor })
+    await expect(page.getByRole('button', { name: '添加指导老师', exact: true })).toBeVisible()
+    await fillContact(page)
+    await page.getByPlaceholder('请输入参赛项目名称').fill('可选指导老师项目')
+    await page.getByRole('button', { name: '确认报名', exact: true }).click()
+    await expect.poll(() => state().submitted).toBeTruthy()
+    await settleAfterSubmit(page)
+    expect(state().submitted.advisor_info).toEqual([])
+  })
+}

@@ -18,47 +18,45 @@ const COLLEGES = [
 ]
 const LEVELS = ['国家级', '省级', '校级']
 
-export default async function globalSetup() {
-  const apiBase = process.env.E2E_API_BASE || 'http://localhost:5219'
+async function seedRequest(url, options) {
+  const response = await fetch(url, options)
+  const result = await response.json()
+  if (!response.ok || result.code !== 200) {
+    throw new Error(`[e2e-seed] ${url}: ${result.message || result.msg || response.status}`)
+  }
+  return result.data
+}
+
+export default async function globalSetup(config) {
+  const apiBase = process.env.E2E_API_BASE || config.projects[0].use.baseURL
 
   // 登录拿 token
-  const loginRes = await fetch(`${apiBase}/api/login`, {
+  const { token } = await seedRequest(`${apiBase}/api/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(ADMIN),
   })
-  const loginData = await loginRes.json().catch(() => ({}))
-  const token = loginData?.data?.token
-  if (!token) {
-    console.log('[e2e-seed] 登录失败，跳过数据播种（后端未启动？）', loginData?.message || loginData?.msg)
-    return
-  }
+  if (!token) throw new Error('[e2e-seed] 登录响应缺少 token')
   const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
 
   // 查询现有赛事数量
-  const listRes = await fetch(`${apiBase}/api/comp/list?page=1&page_size=1`, { headers: authHeaders })
-  const listData = await listRes.json().catch(() => ({}))
-  const total = listData?.data?.total ?? 0
+  const { total } = await seedRequest(`${apiBase}/api/comp/list?page=1&page_size=1`, { headers: authHeaders })
+  if (!Number.isInteger(total) || total < 0) throw new Error('[e2e-seed] 赛事列表缺少有效的 total')
   if (total >= MIN_COMPETITIONS) {
     console.log(`[e2e-seed] 已有 ${total} 条赛事，无需播种`)
     return
   }
 
   // 查询负责人（教师池）
-  const mgrRes = await fetch(
+  const { list: managers } = await seedRequest(
     `${apiBase}/api/comp/manager/list?page=1&page_size=5&work_id=${MANAGER_WORK_ID}`,
     { headers: authHeaders }
   )
-  const mgrData = await mgrRes.json().catch(() => ({}))
-  const managerId = mgrData?.data?.list?.[0]?.id
-  if (!managerId) {
-    console.log('[e2e-seed] 未找到教师池负责人 T2023012，跳过数据播种')
-    return
-  }
+  const managerId = managers[0]?.id
+  if (!managerId) throw new Error(`[e2e-seed] 未找到教师池负责人 ${MANAGER_WORK_ID}`)
 
   // 逐条补齐赛事
   const need = MIN_COMPETITIONS - total
-  let created = 0
   for (let i = 0; i < need; i++) {
     const level = LEVELS[i % LEVELS.length]
     const college = COLLEGES[i % COLLEGES.length]
@@ -73,17 +71,11 @@ export default async function globalSetup() {
       year: '2026',
       desc: 'Playwright 全局播种的基础测试赛事',
     }
-    const createRes = await fetch(`${apiBase}/api/comp/create`, {
+    await seedRequest(`${apiBase}/api/comp/create`, {
       method: 'POST',
       headers: authHeaders,
       body: JSON.stringify(body),
     })
-    const createData = await createRes.json().catch(() => ({}))
-    if (createData?.code === 200) {
-      created++
-    } else {
-      console.log(`[e2e-seed] 创建赛事失败: ${createData?.message || createData?.msg}`)
-    }
   }
-  console.log(`[e2e-seed] 播种完成：原有 ${total} 条，新增 ${created} 条`)
+  console.log(`[e2e-seed] 播种完成：原有 ${total} 条，新增 ${need} 条`)
 }

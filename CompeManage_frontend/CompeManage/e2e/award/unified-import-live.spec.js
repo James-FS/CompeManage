@@ -39,7 +39,7 @@ test('真实模板下载 → 匹配校验 → 部分导入 → 失败导出重�
   const values = [
     [1, fixture.competitions[0].comp_name, '000101', '实测学生甲', fixture.college, '实测专业', '真实同名项目', '2026-10', '省级', '金奖', 'T0001', ''],
     [2, fixture.competitions[1].comp_name, '000101', '实测学生甲', fixture.college, '实测专业', '真实同名项目', '2026-10', '省级', '金奖', 'T0001', ''],
-    [3, fixture.competitions[0].comp_name, '000102', '错误学生姓名', fixture.college, '实测专业', '真实同名项目', '2026-10', '省级', '金奖', 'T0001', ''],
+    [3, fixture.competitions[0].comp_name, '999999', '实测学生乙', fixture.college, '实测专业', '真实同名项目', '2026-10', '省级', '金奖', 'T0001', ''],
   ]
   book.Sheets['获奖名单'] = XLSX.utils.aoa_to_sheet([header, ...values])
   const file = buffer => ({ name: '真实联调获奖.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer })
@@ -53,7 +53,7 @@ test('真实模板下载 → 匹配校验 → 部分导入 → 失败导出重�
   const failedData = XLSX.utils.sheet_to_json(failedBook.Sheets['校验失败名单'], { header: 1, raw: false })
   expect(failedData[0]).not.toContain('赛事编号')
   expect(failedData[0]).not.toContain('赛事年份')
-  failedData[1][failedData[0].indexOf('学生姓名')] = '实测学生乙'
+  failedData[1][failedData[0].indexOf('学号')] = '000102'
   failedBook.Sheets['校验失败名单'] = XLSX.utils.aoa_to_sheet(failedData)
   await dialog.locator('.el-dialog__headerbtn').click()
   await page.locator('input[type=file]').setInputFiles(file(XLSX.write(failedBook, { type: 'buffer', bookType: 'xlsx' })))
@@ -61,7 +61,7 @@ test('真实模板下载 → 匹配校验 → 部分导入 → 失败导出重�
   await page.getByRole('button', { name: '查看全部明细', exact: true }).click()
   await expect(page.locator('.preview-table')).toContainText('导入成功')
   await page.getByRole('button', { name: '完成编辑', exact: true }).click()
-  values[2][3] = '实测学生乙'
+  values[2][2] = '000102'
   book.Sheets['获奖名单'] = XLSX.utils.aoa_to_sheet([header, ...values])
   await page.locator('input[type=file]').setInputFiles(file(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })))
   await page.getByRole('button', { name: '确认跳过 3 条重复记录', exact: true }).click()

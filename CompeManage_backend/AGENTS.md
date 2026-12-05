@@ -7,7 +7,7 @@
 | 任务 | API 入口 | 优先查看 |
 | --- | --- | --- |
 | 赛事目录、年份和申报 | `/api/comp`、`/api/declare` | `comp_controller.go`、`competition_year_controller.go`、`declare_controller.go` |
-| 报名配置、报名审核和作品 | `/api/reg` | `register_controller.go` |
+| 报名配置、提交、审核和作品 | `/api/reg` | `register_config.go`、`register_submission.go`、`register_audit.go`、`register_work.go` |
 | 获奖填报、补录和审核 | `/api/award` | `award_import.go`、`award_import_unified.go`、`award_controller.go` |
 | 获奖附件和汇总上报 | `/api/award` | `award_export.go`、`award_report.go` |
 | 专家评审 | `/api/review` | `review_controller.go` |

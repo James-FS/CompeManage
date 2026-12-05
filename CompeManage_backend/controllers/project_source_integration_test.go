@@ -16,6 +16,7 @@ import (
 
 func TestProjectSourceManagementMySQL(t *testing.T) {
 	db := newAwardMySQLTestDB(t)
+	require.NoError(t, db.AutoMigrate(&models.CompDeclaration{}))
 	source := models.College{Name: "项目来源学院", IsValid: true}
 	host := models.College{Name: "所属单位学院", IsValid: true}
 	require.NoError(t, db.Create(&source).Error)
@@ -71,64 +72,65 @@ func TestProjectSourceManagementMySQL(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name, url, visible string
-		handler            gin.HandlerFunc
+		name, url, visible            string
+		handler                       gin.HandlerFunc
+		allowedCollege, deniedCollege uint
 	}{
-		{"赛事目录", "/?year=2026&page=1&page_size=10", comp.CompName, GetCompetitionList},
-		{"报名列表", "/", comp.CompName, GetRegList},
-		{"获奖审核", "/", supplementStudent.Realname, GetAwardAuditList},
-		{"待审核申报", "/?page=1&page_size=10", declaration.CompName, GetPendingDeclares},
+		{"赛事目录", "/?year=2026&page=1&page_size=10", comp.CompName, GetCompetitionList, host.ID, source.ID},
+		{"报名列表", "/", comp.CompName, GetRegList, host.ID, source.ID},
+		{"获奖审核", "/", supplementStudent.Realname, GetAwardAuditList, host.ID, source.ID},
+		{"待审核申报", "/?page=1&page_size=10", declaration.CompName, GetPendingDeclares, source.ID, host.ID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := invoke(source.ID, "GET", tc.url, 0, nil, tc.handler)
+			w := invoke(tc.allowedCollege, "GET", tc.url, 0, nil, tc.handler)
 			require.Equal(t, 200, w.Code, w.Body.String())
 			require.Contains(t, w.Body.String(), tc.visible)
-			w = invoke(host.ID, "GET", tc.url, 0, nil, tc.handler)
+			w = invoke(tc.deniedCollege, "GET", tc.url, 0, nil, tc.handler)
 			require.Equal(t, 200, w.Code, w.Body.String())
 			require.NotContains(t, w.Body.String(), tc.visible)
 		})
 	}
 
 	t.Run("报名审核排除获奖补录记录", func(t *testing.T) {
-		w := invoke(source.ID, "GET", "/", 0, nil, GetRegList)
+		w := invoke(host.ID, "GET", "/", 0, nil, GetRegList)
 		require.Equal(t, 200, w.Code, w.Body.String())
 		require.Contains(t, w.Body.String(), reg.TeamName)
 		require.NotContains(t, w.Body.String(), supplementReg.TeamName)
 		require.Contains(t, w.Body.String(), `"total":1`)
-		w = invoke(source.ID, "PUT", "/", 0, gin.H{"id": supplementReg.ID, "status": 1}, AuditRegister)
+		w = invoke(host.ID, "PUT", "/", 0, gin.H{"id": supplementReg.ID, "status": 1}, AuditRegister)
 		require.Equal(t, 400, w.Code, w.Body.String())
 		require.Contains(t, w.Body.String(), "获奖补录请在填报审核中处理")
 	})
 
-	w := invoke(source.ID, "GET", "/", comp.ID, nil, GetCompetitionDetail)
+	w := invoke(host.ID, "GET", "/", comp.ID, nil, GetCompetitionDetail)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"can_edit_competition":true`)
 	require.Contains(t, w.Body.String(), `"can_edit_registration":true`)
-	update := UpdateCompetitionReq{CompName: "来源学院已编辑", CompLevel: comp.CompLevel, ManagerID: manager.ID, College: host.Name, Year: "2026"}
-	w = invoke(host.ID, "PUT", "/", comp.ID, update, UpdateCompetition)
-	require.Equal(t, 403, w.Code, w.Body.String())
+	update := UpdateCompetitionReq{CompName: "所属学院已编辑", CompLevel: comp.CompLevel, ManagerID: manager.ID, College: host.Name, Year: "2026"}
 	w = invoke(source.ID, "PUT", "/", comp.ID, update, UpdateCompetition)
+	require.Equal(t, 403, w.Code, w.Body.String())
+	w = invoke(host.ID, "PUT", "/", comp.ID, update, UpdateCompetition)
 	require.Equal(t, 200, w.Code, w.Body.String())
 
-	w = invoke(host.ID, "GET", fmt.Sprintf("/?id=%d", reg.ID), 0, nil, GetRegDetail)
-	require.Equal(t, 403, w.Code, w.Body.String())
 	w = invoke(source.ID, "GET", fmt.Sprintf("/?id=%d", reg.ID), 0, nil, GetRegDetail)
+	require.Equal(t, 403, w.Code, w.Body.String())
+	w = invoke(host.ID, "GET", fmt.Sprintf("/?id=%d", reg.ID), 0, nil, GetRegDetail)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	regAudit := gin.H{"id": reg.ID, "status": 1}
-	w = invoke(host.ID, "PUT", "/", 0, regAudit, AuditRegister)
-	require.Equal(t, 403, w.Code, w.Body.String())
 	w = invoke(source.ID, "PUT", "/", 0, regAudit, AuditRegister)
+	require.Equal(t, 403, w.Code, w.Body.String())
+	w = invoke(host.ID, "PUT", "/", 0, regAudit, AuditRegister)
 	require.Equal(t, 200, w.Code, w.Body.String())
 
-	w = invoke(host.ID, "GET", "/", award.ID, nil, GetAwardAuditDetail)
-	require.Equal(t, 403, w.Code, w.Body.String())
 	w = invoke(source.ID, "GET", "/", award.ID, nil, GetAwardAuditDetail)
+	require.Equal(t, 403, w.Code, w.Body.String())
+	w = invoke(host.ID, "GET", "/", award.ID, nil, GetAwardAuditDetail)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), supplementStudent.Realname)
 	awardAudit := gin.H{"ids": []uint{award.ID}}
-	w = invoke(host.ID, "PUT", "/", 0, awardAudit, BatchPassAwardAudit)
-	require.Equal(t, 403, w.Code, w.Body.String())
 	w = invoke(source.ID, "PUT", "/", 0, awardAudit, BatchPassAwardAudit)
+	require.Equal(t, 403, w.Code, w.Body.String())
+	w = invoke(host.ID, "PUT", "/", 0, awardAudit, BatchPassAwardAudit)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.NoError(t, db.First(&supplementReg, supplementReg.ID).Error)
 	require.Equal(t, int8(4), supplementReg.Status)
@@ -146,11 +148,11 @@ func TestProjectSourceManagementMySQL(t *testing.T) {
 	require.Equal(t, &host.ID, approved.CollegeID)
 
 	require.NoError(t, db.Model(&manager).Update("college", "其他部门").Error)
-	w = invoke(source.ID, "GET", "/", comp.ID, nil, GetCompetitionDetail)
+	w = invoke(host.ID, "GET", "/", comp.ID, nil, GetCompetitionDetail)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), "其他部门")
 	require.Contains(t, w.Body.String(), `"can_edit_competition":true`)
-	w = invoke(host.ID, "GET", "/", comp.ID, nil, GetCompetitionDetail)
+	w = invoke(source.ID, "GET", "/", comp.ID, nil, GetCompetitionDetail)
 	require.Equal(t, 403, w.Code, w.Body.String())
 }
 

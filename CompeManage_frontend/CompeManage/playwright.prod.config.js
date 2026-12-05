@@ -1,18 +1,15 @@
-// @ts-check
-// 生产环境测试配置（不启动本地服务器）
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig } from '@playwright/test'
+import { chromium, serial } from './playwright.shared.js'
 
-export default defineConfig({
+export default defineConfig(serial, {
   testDir: './e2e',
-  fullyParallel: false,
-  retries: 0,
-  workers: 1,
-  timeout: 60000,
-  reporter: 'list',
+  testMatch: '**/prod-*.spec.js',
+  outputDir: './test-results/production',
+  timeout: 60_000,
   use: {
     baseURL: 'https://xkjs.gzhu.edu.cn',
     trace: 'off',
     ignoreHTTPSErrors: true,
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-});
+  projects: [chromium],
+})
