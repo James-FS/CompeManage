@@ -17,6 +17,29 @@ develop-review ───────┘
 | 推送与 PR | 经用户授权推送同名远端分支。开模块 PR 时选择 `base=develop`、`head=develop-<模块名>`。检查最新提交的 CI 结果及合并冲突。 |
 | 合并模块 | 推荐把模块 PR squash 到 `develop`，每个任务在集成分支保留一条易读的提交。多个模块 PR 都准备就绪时，以更新后的 `develop` 为基线核对后续 PR 的检查。 |
 
+## 提交消息规范
+
+提交标题采用 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) 的格式，有明确模块时写 `type(scope): summary`，仓库级改动没有单一模块时写 `type: summary`。
+
+| 类型 | 用途 | 示例 |
+| --- | --- | --- |
+| `feat` | 新功能 | `feat(review): add scoring progress filters` |
+| `fix` | 修复已有行为 | `fix(award): match import rows by student number` |
+| `refactor` | 保持行为的结构调整 | `refactor(registration): split registration handlers` |
+| `docs` | 文档和协作规则 | `docs(github): document commit message conventions` |
+| `test` | 只添加或调整测试 | `test(permissions): cover cross-college access` |
+| `ci` | CI 和自动化检查 | `ci(github): run browser checks on pull requests` |
+| `build` | 构建流程或构建依赖 | `build(frontend): update the build toolchain` |
+| `perf` | 性能优化 | `perf(award): reduce duplicate import queries` |
+| `chore` | 其他仓库维护 | `chore: update editor settings` |
+| `revert` | 撤回已有提交 | `revert(award): restore previous import behavior` |
+
+- `type` 和 `scope` 用小写英文。范围优先用业务模块或基础设施名称，例如 `registration`、`award-import`、`review`、`permissions` 或 `github`。
+- 标题用一行写清具体动作和对象，优先沿用仓库简短的英文风格，避免使用 `update`、`fix bug` 这类无法定位改动的描述。
+- 一个提交集中说明一个目的。修复同时补回归测试时，按修复目的使用 `fix`。需解释原因、影响或迁移步骤时，在标题后空一行写正文。回退提交保留原提交引用。
+- 有不兼容变更时，在类型或作用域后加 `!`，并在 `BREAKING CHANGE:` 中说明影响和迁移方式。
+- 模块 PR 标题和合并到 `develop` 的 squash 提交使用同一格式。`develop` 到 `main` 的发布 PR 使用对应批次标题，合并时保留发布 merge commit。
+
 ## 建立 develop 并启用自动合并
 
 当前 GitHub 远端只有 `main`。[现有 CI](../.github/workflows/ci.yml)已经包含 `develop` 的 push 和 PR 触发范围。
