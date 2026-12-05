@@ -98,7 +98,7 @@ export const api = {
   submitWork: (data, config) => put('/api/reg/work-submit', data, config),
  
   // ==================== 通知相关 ====================
-  getNoticeList: (params) => get('/api/notice/list', params),
+  getNoticeList: (params, options) => get('/api/notice/list', params, options),
   getNoticeDetail: (id, config) => get(`/api/notice/${id}`, {}, config),
   createNotice: (data, config = {}) => post('/api/notice/comp/create', data, { headers: { 'Content-Type': 'multipart/form-data' }, ...config }),
   updateNotice: (id, data, config = {}) => put(`/api/notice/${id}`, data, { headers: { 'Content-Type': 'multipart/form-data' }, ...config }),
@@ -118,8 +118,8 @@ export const api = {
   batchDeleteAwards: (comp_id, ids) => post('/api/award/batch-delete', { comp_id: Number(comp_id), ids }),
   getAwardTemplate: (comp_id) => get(`/api/award/export-template?comp_id=${comp_id}`, {}, { responseType: 'blob' }),
   getUnifiedAwardTemplate: () => get('/api/award/import/unified/template', {}, { responseType: 'blob' }),
-  previewUnifiedAwards: (rows) => post('/api/award/import/unified/preview', { rows }, { timeout: 120000, warningOnBadRequest: true }),
-  importUnifiedAwards: (rows) => post('/api/award/import/unified', { rows }, { timeout: 120000, warningOnBadRequest: true }),
+  previewUnifiedAwards: (rows) => post('/api/award/import/unified/preview', { rows }, { timeout: 120000, handleErrorLocally: true }),
+  importUnifiedAwards: (rows) => post('/api/award/import/unified', { rows }, { timeout: 120000, handleErrorLocally: true }),
   // 指导教师候选（按身份取在职教职工，支持姓名/工号搜索）
   getTeacherList: (params) => get('/api/reg/user/list', { ...params, role: 'teacher' }),
   // 2026-10-29：指导老师候选=全校各部门教职工（身份口径），工号/姓名检索均放行
@@ -142,7 +142,7 @@ export const api = {
 
   // ==================== 赛事总结相关 ====================
   getSummaryList: (params) => get('/api/summary/list', params),
-  getSummaryDetail: (id) => get(`/api/summary/${id}`),
+  getSummaryDetail: (id, options) => get(`/api/summary/${id}`, {}, options),
   saveSummary: (id, data) => post(`/api/summary/${id}`, data),
 
   // ==================== 数据看板相关 ====================
@@ -187,7 +187,7 @@ export const api = {
   initReviewTasks: (data) => post('/api/review/task/init', data),
   deleteReviewTask: (id, params) => del(`/api/review/task/${id}`, params),
   getReviewProgress: (params) => get('/api/review/progress', params),
-  getReviewResultList: (params) => get('/api/review/result/list', params),
+  getReviewResultList: (params, options) => get('/api/review/result/list', params, options),
   confirmReviewResult: (data) => post('/api/review/result/confirm', data),
   // 专家
   getMyReviewTasks: (params) => get('/api/review/my/tasks', params),

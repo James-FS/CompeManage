@@ -3,6 +3,8 @@ import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
+import RequestIssue from '@/components/RequestIssue.vue'
+import { listFeedback } from '@/utils/requestFeedback'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,20 +15,22 @@ const reviewEndTime = ref('')
 const allReviewed = ref(false)
 const hasAward = ref(false)
 const resultList = ref([])
-const loading = ref(false)
+const loading = ref(true)
+const loadIssue = ref(null)
 
 const loadData = async () => {
   loading.value = true
+  loadIssue.value = null
   try {
-    const res = await api.getReviewResultList({ comp_id: compId })
+    const res = await api.getReviewResultList({ comp_id: compId }, { handleErrorLocally: true })
     const data = res.data || res
     compName.value = data.comp_name || ''
     reviewEndTime.value = data.review_end_time || ''
     allReviewed.value = data.all_reviewed || false
     hasAward.value = data.has_award || false
     resultList.value = data.list || []
-  } catch {
-    ElMessage.error('加载评审结果失败')
+  } catch (error) {
+    if (error.code !== 'ERR_CANCELED') loadIssue.value = listFeedback(error, '评审结果', resultList.value.length > 0)
   } finally {
     loading.value = false
   }
@@ -90,6 +94,7 @@ onMounted(loadData)
       <span class="title">评审结果 - {{ compName }}</span>
       <el-button
         v-if="allReviewed && !hasAward"
+        :disabled="loading || !!loadIssue"
         type="success"
         @click="handleConfirm"
         style="margin-left: auto"
@@ -100,7 +105,8 @@ onMounted(loadData)
     </div>
 
     <div class="result-table" v-loading="loading">
-      <el-table :data="resultList" stripe style="width: 100%">
+      <RequestIssue :issue="loadIssue" retry @retry="loadData" />
+      <el-table v-if="resultList.length || (!loading && !loadIssue)" :data="resultList" stripe style="width: 100%">
         <el-table-column prop="rank" label="排名" width="70" align="center" />
         <el-table-column prop="team_name" label="团队名称" min-width="150" align="center" />
         <el-table-column label="成员" min-width="180" align="center">

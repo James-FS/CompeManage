@@ -232,3 +232,35 @@ test('自动校验请求失败可重试，校验成功前禁止提交', async ({
   await expect(page.getByRole('button', { name: '导入可新增的 1 行', exact: true })).toBeEnabled()
   expect(submissions).toHaveLength(0)
 })
+
+test('校验超时可重试，导入超时先核实获奖列表并保留名单', async ({ page }) => {
+  await mockUnified(page)
+  let previewTimedOut = false
+  let submitCount = 0
+  const timeout = { status: 504, headers: { 'x-request-id': 'request-award-1' }, json: { code: 504 } }
+  await page.route('**/api/award/import/unified/preview', async route => {
+    if (previewTimedOut) return route.fallback()
+    previewTimedOut = true
+    await route.fulfill(timeout)
+  })
+  await page.route('**/api/award/import/unified', async route => {
+    submitCount++
+    await route.fulfill(timeout)
+  })
+
+  await page.goto('/#/award/import-all')
+  await page.locator('input[type=file]').setInputFiles(spreadsheet([['程序设计竞赛']]))
+  const issue = page.locator('.request-issue')
+  await expect(issue).toContainText('校验超时，名单已保留')
+  await expect(page.getByText('程序设计竞赛', { exact: true })).toBeVisible()
+  await expect(page.locator('.el-message--error')).toHaveCount(0)
+  await issue.getByRole('button', { name: '重试校验' }).click()
+  await page.getByRole('button', { name: '导入可新增的 1 行', exact: true }).click()
+
+  await expect(issue).toContainText('导入请求超时，结果尚未确认')
+  await expect(issue).toContainText('request-award-1')
+  await expect(issue.getByRole('link', { name: '查看获奖列表' })).toHaveAttribute('href', '#/award/list')
+  await expect(page.getByText('程序设计竞赛', { exact: true })).toBeVisible()
+  await expect(page.locator('.el-message--error')).toHaveCount(0)
+  expect(submitCount).toBe(1)
+})
