@@ -139,6 +139,12 @@ func SyncStaff() {
 			continue
 		}
 		sid := *item.StaffID
+		newRealname, err := normalizeDataHallRealname(item.Name)
+		if err != nil {
+			log.Printf("[DataHall-Staff] 跳过用户 %s: %v", sid, err)
+			failed++
+			continue
+		}
 
 		var user models.User
 		result := database.DB.Where("username = ?", sid).First(&user)
@@ -153,7 +159,7 @@ func SyncStaff() {
 
 			user = models.User{
 				Username:     sid,
-				Realname:     derefStr(item.Name),
+				Realname:     newRealname,
 				Password:     hashedPwd,
 				College:      derefStr(item.Org),
 				Sex:          item.Sex,
@@ -184,7 +190,6 @@ func SyncStaff() {
 				continue
 			}
 
-			newRealname := derefStr(item.Name)
 			newCollege := derefStr(item.Org)
 			newSex := derefStr(item.Sex)
 			newTitle := derefStr(item.TecTitle)

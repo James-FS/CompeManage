@@ -2,6 +2,7 @@ package database
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"CompeManage_backend/config"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // ===================== db.go 生命周期（隔离 MySQL） =====================
@@ -36,6 +38,28 @@ func TestDBLifecycleMySQL_InitAndMigrate(t *testing.T) {
 
 	// autoMigrate 幂等：再跑一遍
 	autoMigrate()
+}
+
+func TestUserRealnameMigrationMySQL(t *testing.T) {
+	db := newSeedMySQLTestDB(t)
+	require.NoError(t, db.Exec("ALTER TABLE users MODIFY COLUMN realname VARCHAR(32) NULL COMMENT '真实姓名'").Error)
+	legacyUser := models.User{Username: "legacy-test", Realname: "原姓名"}
+	require.NoError(t, db.Create(&legacyUser).Error)
+	longName := strings.Repeat("𠮷", models.UserRealnameMaxLength)
+	longUser := models.User{Username: "long-test", Realname: longName}
+	require.ErrorContains(t, db.Create(&longUser).Error, "Error 1406")
+
+	require.NoError(t, db.AutoMigrate(&models.User{}))
+	require.NoError(t, db.Create(&longUser).Error)
+	require.NoError(t, db.AutoMigrate(&models.User{}))
+
+	var length int
+	require.NoError(t, db.Raw(`SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'realname'`).Scan(&length).Error)
+	require.Equal(t, models.UserRealnameMaxLength, length)
+	var names []string
+	require.NoError(t, db.Model(&models.User{}).Order("username").Pluck("realname", &names).Error)
+	require.Equal(t, []string{legacyUser.Realname, longName}, names)
 }
 
 // EnsureUserRoleUniqueIndex 包装函数
