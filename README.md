@@ -2,15 +2,6 @@
 
 CompeManage 面向高校的学生、教师、评审专家和竞赛管理人员，支持赛事申报、报名与作品提交、专家评审、获奖填报及统计上报。系统采用前后端分离架构，接入学校 CAS 统一身份认证和数据大厅。
 
-## 合仓基线
-
-本仓库的首次提交取自以下两个本地 `main` 快照。迁移前的提交历史可在原仓库查阅。
-
-| 组件 | 原仓库 | 迁移提交 |
-| --- | --- | --- |
-| 后端 | [CompeManage_backend](https://github.com/James-FS/CompeManage_backend) | `f175972f11e58c486022c58f2e50f350d04fc782` |
-| 前端 | [CompeManage_frontend](https://github.com/James-FS/CompeManage_frontend) | `5fb48132da79cbd9e5f6197281b0b8a24754d149` |
-
 ## 本地快速启动
 
 | 组件 | 开发环境 |
