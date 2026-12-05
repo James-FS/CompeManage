@@ -2,6 +2,8 @@
 
 在 `CompeManage/` 运行以下命令。源码和测试路径均相对于这个应用目录。
 
+接口契约、页面状态和错误反馈的统一约定见[开发规范](../docs/开发规范.md)。
+
 ## 业务入口
 
 | 任务 | 页面 | 端到端测试 |
@@ -18,5 +20,5 @@
 
 ## 验证
 
-- 优先运行相关单测文件，例如 `npm run test:unit -- src/api/index.test.js`。按改动影响选择 `npm run build` 或全量 `npm run test:unit`。文档变更核对引用路径和命令。
+- 按[项目选测规则](../AGENTS.md#按改动范围选测)验证。单测按文件筛选，例如 `npm run test:unit -- src/api/index.test.js`。涉及应用入口或构建配置时运行 `npm run build`。文档变更核对引用路径和命令。
 - 跨端验证按用例路径和所需 Playwright 配置运行。真实接口用例会写入业务数据，使用独立的测试后端和数据库。
