@@ -1,0 +1,62 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Local Vite environment files; keep the safe template trackable
+.env
+.env.*
+!.env.example
+
+node_modules
+/.npm-cache/
+.DS_Store
+dist
+dist-ssr
+coverage
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+*.tsbuildinfo
+
+.eslintcache
+
+# Cypress
+/cypress/videos/
+/cypress/screenshots/
+
+# Vitest
+__screenshots__/
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+
+# NYC coverage
+/.nyc_output/
+/coverage-e2e/
+/coverage-vitest/
+/coverage-merged/
+e2e/coverage-summary.md
+test.md
+
+# 临时探针与本地产物不入库（交接档案待确认#3 的既有口径）
+/e2e/artifacts/
+/e2e/prod-*.spec.js
+/e2e/multi-college/.multi-college-state.json

@@ -1,0 +1,73 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.so.*
+*.dylib
+*.png
+*.pdf
+*.xlsx
+# 内置导出模板需要随代码发布
+!controllers/templates/award_projects.xlsx
+!controllers/templates/award_students.xlsx
+*.doc
+*.docx
+*.jpg
+*.logger.gz
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+coverage
+
+# Dependency directories
+vendor/
+
+# Go workspace file
+go.work
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Local environment and deployment configuration
+/config/config-dev.yaml
+/docker-compose.prod.yml
+/config/config-prod.yaml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific
+dist/
+static/
+public/upload/*
+!public/upload/.gitkeep
+
+logs/
+*.log
+*.log.*
+*.logger
+*.logger.*
+coverage.txt
+# Docker MySQL data
+mysql_data/
+app.logger
+/benchmark-results/
+/server
+/FETCH_HEAD
+cover_bare
+one
+probe1
+two

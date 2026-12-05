@@ -1,0 +1,14 @@
+mysql_data/
+mysql/
+.idea/
+.vscode/
+*.log
+*.logger
+tmp/
+static/
+.env
+.env.*
+!.env.example
+config/config-dev.yaml
+config/config-prod.yaml
+docker-compose.prod.yml

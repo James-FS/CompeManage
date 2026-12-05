@@ -1,0 +1,95 @@
+:root{
+    --background-color:#F5F7FA;
+    --primary-color:#13C2C2;
+    --primary-dark-color:#08979C;
+    --text-primary:#303133;
+    --text-secondary:#909399;
+    --table-text:#606266;
+    --primary-title:22px;
+    --card-title:18px;
+    --table-title:15px;
+    --card-weight:600;
+    --primary-font:14px;
+    --bg-warning: #e6a23c;
+    --bg-info: #f4f4f5;
+    /* ====== 间距 ====== */
+    --container-padding:20px;
+    --tag-padding:4px 8px;
+    --item-padding:20px;
+     /* ====== 阴影和圆角 ====== */
+     --card-shadow:0 1px 5px rgba(0, 0, 0, 0.1);
+     --card-hover-shadow:0 8px 24px rgba(0, 0, 0, 0.08);
+     --card-radius:4px;
+     --card-border:1px solid #ebeef5;
+     --primary-btn-shadow: 0 4px 12px rgba(19, 194, 194, 0.3);
+     --primary-btn-hover-shadow: 0 6px 16px rgba(19, 194, 194, 0.4);
+    /* ====== Element Plus 组件圆角兜底 ====== */
+    --el-border-radius-base:4px;
+    --el-border-radius-small:2px;
+}
+
+.dept-select-popper {
+    max-width: 350px !important;
+}
+
+.college-option-label {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ================== 列表页统一筛选卡片 ==================
+   所有带筛选区的列表页共用：模板写 <div class="filter-card">，
+   内部放 <el-form :inline="true">。勿在组件 scoped 样式里重复定义，
+   个别多行表单需要行间距时可在页面内局部覆盖。 */
+.filter-card {
+    box-sizing: border-box;
+    background-color: #fff;
+    padding: var(--item-padding);
+    border-radius: var(--card-radius);
+    box-shadow: var(--card-shadow);
+    margin-bottom: 16px;
+}
+.filter-card .el-form-item {
+    margin-bottom: 0;
+}
+
+.table-list-page {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: var(--container-padding);
+}
+
+.table-list-page > .filter-card {
+    flex-shrink: 0;
+}
+
+.table-list-page .table-list-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+}
+
+.table-list-page .table-list-filters .el-form-item {
+    margin: 0;
+}
+
+/* ================== 键盘可达性：统一焦点环 ==================
+   仅键盘聚焦（:focus-visible）时显示，鼠标点击不触发。
+   颜色用 currentColor 自适应背景（Element Plus 组件自带更高优先级的
+   焦点样式，会自动覆盖本规则，因此这里只兜底自定义可交互元素）；
+   输入类组件已有边框/阴影聚焦态，排除以避免双重焦点框。 */
+:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+.el-input__inner:focus-visible,
+.el-select__input:focus-visible,
+.el-textarea__inner:focus-visible {
+    outline: none;
+}
