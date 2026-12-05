@@ -6,7 +6,7 @@ CompeManage 面向高校的学生、教师、评审专家和竞赛管理人员�
 
 | 组件 | 开发环境 |
 | --- | --- |
-| 后端 | Go 1.24+、Gin、GORM，默认端口 `8080` |
+| 后端 | Go 1.26.11+、Gin、GORM，默认端口 `8080` |
 | 前端 | Vue 3、Vite 7、Element Plus、Pinia，默认端口 `5219`。建议使用 Node.js `24.15.0` 或更新的 `24.x`，以满足当前锁文件中的依赖要求 |
 | 数据库与缓存 | 开发 Docker Compose 提供 MySQL 8.0 和 Redis，默认端口分别为 `3306`、`6379` |
 | Windows 启动脚本 | PowerShell 7（`pwsh`）和 Docker Desktop |

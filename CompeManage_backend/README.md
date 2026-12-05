@@ -4,7 +4,7 @@
 
 ## 技术与环境
 
-- Go 1.24+
+- Go 1.26.11+
 - Gin、GORM、JWT、Viper、godotenv
 - MySQL 8+
 - Redis 6+
