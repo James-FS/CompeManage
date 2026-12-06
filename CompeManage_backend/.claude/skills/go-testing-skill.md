@@ -7,35 +7,27 @@ metadata:
 ---
 # Testing
 
-**References:** [Examples](examples.md)
+**References:** [Project test guide](../../../docs/测试与验收.md) · [Backend verification](../../AGENTS.md#验证)
 
 ## Rules
 
 | Rule | Value |
 |------|-------|
 | Unit tests | `TestFunctionName` |
-| Integration tests | `TestIntegration*` |
-| Coverage | 85% minimum |
-| Tools | `testify/assert`, `gomock` |
+| MySQL integration tests | Follow the existing `Test...MySQL` naming |
+| Tools | `testing`, `testify`, `go-sqlmock`, `net/http/httptest` |
 
-## Mock Generation
+## Run the relevant tests
 
-> [Example](examples.md#mock-generation)
+From `CompeManage_backend/`:
 
-Add at top of file with interfaces:
-
-```go
-//go:generate mockgen -source=service.go -destination=service_mock.go -package=<pkg>
-```
-
-Run with:
 ```bash
-make generate
+go test ./controllers -run '^TestUnifiedAwardMatching$'
 ```
 
 ## Table-Driven Tests
 
-> [Example](examples.md#table-driven-tests)
+[Award-level normalization test](../../controllers/award_import_test.go)
 
 Use for testing multiple scenarios:
 
@@ -61,26 +53,9 @@ func TestFunction(t *testing.T) {
 
 ## Mock Setup
 
-> [Example](examples.md#mock-setup)
-
-```go
-func TestService(t *testing.T) {
-    ctrl := gomock.NewController(t)
-    defer ctrl.Finish()
-
-    mockRepo := mocks.NewMockRepository(ctrl)
-    mockRepo.EXPECT().
-        FindByID(gomock.Any(), "id").
-        Return(&Entity{}, nil)
-
-    svc := NewService(mockRepo)
-    // test...
-}
-```
+Use `sqlmock` for database expectations and `httptest.NewServer` for external HTTP responses. See the [award lookup tests](../../controllers/award_import_test.go) and [DataHall sync tests](../../datasource/datahall_sync_test.go) for the existing helpers and patterns.
 
 ## Assertions
-
-> [Example](examples.md#assertions)
 
 Use `testify/assert`:
 
