@@ -1,6 +1,6 @@
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig } from 'vite'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import AutoImport from 'unplugin-auto-import/vite'
@@ -35,6 +35,12 @@ export default defineConfig(() => ({
     sourcemap: true,
   },
   server: {
+    fs: {
+      allow: [
+        searchForWorkspaceRoot(fileURLToPath(new URL('.', import.meta.url))),
+        fileURLToPath(new URL('../../CompeManage_backend/controllers/upload_policy.json', import.meta.url)),
+      ],
+    },
     port: 5219,
     proxy:{
       '/api': {

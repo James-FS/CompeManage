@@ -1,4 +1,5 @@
 <script setup>
+import { compLevelOptions } from '@/config/competitionOptions';
 import { ref, reactive, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -425,10 +426,7 @@ onMounted(async () => {
                 <el-form-item label="赛事级别">
                     <el-select v-model="searchForm.comp_level" placeholder="全部级别" clearable="true"
                         style="width: 220px" @change="handleSearch">
-                        <el-option label="校级" value="校级"></el-option>
-                        <el-option label="省级" value="省级"></el-option>
-                        <el-option label="省部级" value="省部级"></el-option>
-                        <el-option label="国家级" value="国家级"></el-option>
+                        <el-option v-for="option in compLevelOptions" :key="option.value" :label="option.label" :value="option.value" />
                     </el-select>
                 </el-form-item>
                 <el-form-item label="所属单位">

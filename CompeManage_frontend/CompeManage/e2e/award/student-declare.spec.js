@@ -49,6 +49,8 @@ async function fillAward(page) {
   await page.locator('.el-form-item').filter({ hasText: '获奖类别' }).locator('.el-select').click()
   await page.getByRole('option', { name: '国家级', exact: true }).click()
   await page.locator('.el-form-item').filter({ hasText: '获奖等级' }).locator('.el-select').click()
+  await expect(page.getByRole('option', { name: '特等奖', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: '其他', exact: true })).toHaveCount(0)
   await page.getByRole('option', { name: '一等奖', exact: true }).click()
   await page.getByPlaceholder('选择获奖日期').fill('2026-10-12')
   await page.getByPlaceholder('选择获奖日期').press('Enter')

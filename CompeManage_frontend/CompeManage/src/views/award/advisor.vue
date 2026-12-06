@@ -1,4 +1,5 @@
 <script setup>
+import { awardCategories, awardLevelOptions, storedAwardLevel } from '@/config/awardOptions'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/api'
@@ -40,7 +41,7 @@ async function openDetail(row) {
     if (current !== detailSequence) return
     detail.value = res.data
     const a = res.data.award
-    Object.assign(form, { project_name: a.project_name, award_category: a.award_category, award_name: a.award_name, award_date: a.award_time?.slice(0, 10) || '', remark: a.remark || '', update_time: a.update_time })
+    Object.assign(form, { project_name: a.project_name, award_category: a.award_category, award_name: storedAwardLevel(a.award_name, a.award_level), award_date: a.award_time?.slice(0, 10) || '', remark: a.remark || '', update_time: a.update_time })
     proofFiles.value = normalizeAwardProofAttachments(a.proof_urls, a.proof_url)
     visible.value = true
     formRef.value?.clearValidate()
@@ -120,8 +121,8 @@ onMounted(fetchList)
         <h3>获奖信息</h3>
         <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" :disabled="!detail.can_edit || saving">
           <el-form-item label="项目名称" prop="project_name"><el-input v-model="form.project_name" maxlength="255" /></el-form-item>
-          <el-form-item label="获奖类别" prop="award_category"><el-select v-model="form.award_category"><el-option v-for="item in ['校级', '省部级', '省级', '国家级', '国际级']" :key="item" :label="item" :value="item" /></el-select></el-form-item>
-          <el-form-item label="获奖等级" prop="award_name"><el-select v-model="form.award_name"><el-option v-for="item in ['特等奖', '一等奖', '二等奖', '三等奖', '金奖', '银奖', '铜奖', '冠军', '亚军', '季军']" :key="item" :label="item" :value="item" /></el-select></el-form-item>
+          <el-form-item label="获奖类别" prop="award_category"><el-select v-model="form.award_category"><el-option v-for="item in awardCategories" :key="item" :label="item" :value="item" /></el-select></el-form-item>
+          <el-form-item label="获奖等级" prop="award_name"><el-select v-model="form.award_name"><el-option v-for="item in awardLevelOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item>
           <el-form-item label="获奖日期" prop="award_date"><el-date-picker v-model="form.award_date" type="date" value-format="YYYY-MM-DD" /></el-form-item>
           <el-form-item v-if="detail.can_edit || proofFiles.length <= 1" label="证明材料" prop="proof_url">
             <FileUploadField

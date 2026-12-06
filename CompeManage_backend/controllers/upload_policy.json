@@ -1,0 +1,21 @@
+{
+  "maxSizeMb": 30,
+  "extensionGroups": {
+    "general": [".jpg", ".jpeg", ".png", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip", ".rar", ".ppt", ".pptx"],
+    "office": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv"],
+    "registration": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip"],
+    "summary": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip", ".rar"],
+    "awardProof": [".jpg", ".jpeg", ".png", ".pdf", ".doc", ".docx"]
+  },
+  "businessTypes": {
+    "notice": "general",
+    "notice_attachment": "general",
+    "reg_attachment": "registration",
+    "competition_work": "general",
+    "award_proof": "awardProof",
+    "award_cert": "awardProof",
+    "declare_attachment": "office",
+    "summary_attachment": "summary",
+    "temp": "general"
+  }
+}

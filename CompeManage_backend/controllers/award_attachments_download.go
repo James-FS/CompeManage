@@ -113,7 +113,7 @@ func DownloadAwardAttachments(c *gin.Context) {
 			}
 			asset.AwardID = award.ID
 			asset.ProjectName = projectName
-			if record != nil && !canAccessAwardProof(c.Request.Context(), userID, scope, *record) {
+			if record != nil && !canAccessAwardProof(c.Request.Context(), c, userID, scope, *record) {
 				failures = append(failures, awardProofDownloadFailure{AwardID: award.ID, ProjectName: projectName, FileName: asset.FileName, Reason: "无权访问此附件"})
 				continue
 			}

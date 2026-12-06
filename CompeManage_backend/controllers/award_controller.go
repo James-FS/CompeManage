@@ -1629,6 +1629,15 @@ func saveStudentAwardMembers(tx *gorm.DB, awardID, regID uint, members []models.
 	return tx.Model(&models.Award{}).Where("id = ?", awardID).Update("members_migrated", true).Error
 }
 
+func validStudentAwardCategory(category string) bool {
+	switch category {
+	case "校级", "省部级", "省级", "国家级", "国际级":
+		return true
+	default:
+		return false
+	}
+}
+
 func validateStudentAwardDetails(kind, category, level string, date time.Time, members []models.RegMemberInfo, advisors []models.AdvisorInfo, remark string) error {
 	if kind != "individual" && kind != "team" {
 		return errors.New("请选择个人赛或团队赛")
@@ -1639,7 +1648,7 @@ func validateStudentAwardDetails(kind, category, level string, date time.Time, m
 	if kind == "team" && len(members) < 2 {
 		return errors.New("团队赛必须填写队长和至少一名团队成员")
 	}
-	if category != "国际级" && category != "国家级" && category != "省部级" && category != "省级" && category != "校级" {
+	if !validStudentAwardCategory(category) {
 		return errors.New("请选择有效的获奖类别")
 	}
 	if level != "特等奖" && level != "一等奖" && level != "二等奖" && level != "三等奖" {
