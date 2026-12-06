@@ -6,17 +6,23 @@ on:
   pull_request:
     branches: [main, develop, master]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        description: Exact candidate commit to verify
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ci-${{ github.workflow }}-${{ inputs.revision || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' || inputs.revision != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -25,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -36,7 +43,7 @@ jobs:
         run: go test -race ./...
 
   backend-mysql:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' || inputs.revision != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -54,6 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -69,12 +77,13 @@ jobs:
 
   backend-image:
     needs: backend
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.revision != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v5
@@ -103,7 +112,7 @@ jobs:
           if-no-files-found: ignore
 
   frontend:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' || inputs.revision != ''
     # The locked Playwright version does not support Chromium on Ubuntu 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -113,6 +122,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with: &frontend-node
@@ -137,7 +147,7 @@ jobs:
           if-no-files-found: ignore
 
   award-browser:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.revision == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
