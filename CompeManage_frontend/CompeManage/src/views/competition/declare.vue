@@ -1,4 +1,5 @@
 <script setup>
+import { compLevelOptions, compTypeOptions } from '@/config/competitionOptions';
 import { ref, reactive, onMounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -46,23 +47,6 @@ const rules = {
 };
 
 // 选项数据
-const levelOptions = [
-    { label: '校级', value: '校级' },
-    { label: '省级', value: '省级' },
-    { label: '省部级', value: '省部级' },
-    { label: '国家级', value: '国家级' },
-    { label: '国际级', value: '国际级' }
-];
-
-const typeOptions = [
-    { label: '学科竞赛', value: '学科竞赛' },
-    { label: '创新大赛（原互联网+创新创业大赛）', value: '创新创业竞赛' },
-    { label: '创青春中国青年创新创业大赛', value: '创青春中国青年创新创业大赛' },
-    { label: '挑战杯', value: '挑战杯' },
-    { label: '体育竞赛', value: '体育竞赛' },
-    { label: '其他', value: '其他' }
-];
-
 const collegeList = ref([]);
 const departmentList = ref([]);
 
@@ -326,7 +310,7 @@ const selectTeacher = (row) => {
                         <el-col :span="10">
                             <el-form-item label="赛事等级" prop="comp_level">
                                 <el-select v-model="form.comp_level" placeholder="请选择级别" :disabled="isReadOnly">
-                                    <el-option v-for="item in levelOptions" :key="item.value" :label="item.label"
+                                    <el-option v-for="item in compLevelOptions" :key="item.value" :label="item.label"
                                         :value="item.value" />
                                 </el-select>
                             </el-form-item>
@@ -336,7 +320,7 @@ const selectTeacher = (row) => {
                         <el-col :span="10">
                             <el-form-item label="赛事类型" prop="comp_type">
                                 <el-select v-model="form.comp_type" placeholder="请选择类型" :disabled="isReadOnly">
-                                    <el-option v-for="item in typeOptions" :key="item.value" :label="item.label"
+                                    <el-option v-for="item in compTypeOptions" :key="item.value" :label="item.label"
                                         :value="item.value" />
                                 </el-select>
                             </el-form-item>

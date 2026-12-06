@@ -1,4 +1,5 @@
 <script setup>
+import { compLevelOptions, compTypeOptions } from '@/config/competitionOptions';
 import { competitionYearPattern } from '@/utils/validators';
 import { ref, reactive, computed, renderList, onMounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
@@ -14,19 +15,6 @@ const router = useRouter();
 const route = useRoute();
 const activeTab = ref('manual');
 const importPolicy = importFilePolicies.competitionDirectory;
-const compLevelOptions = [
-    { label: '校级', value: '校级' },
-    { label: '省级', value: '省级' },
-    { label: '省部级', value: '省部级' },
-    { label: '国家级', value: '国家级' }
-];
-const compTypeOptions = [
-    { label: '学科竞赛', value: '学科竞赛' },
-    { label: '创新大赛（原互联网+创新创业大赛）', value: '创新创业竞赛' },
-    { label: '创青春中国青年创新创业大赛', value: '创青春中国青年创新创业大赛' },
-    { label: '挑战杯', value: '挑战杯' },
-    { label: '其他', value: '其他' }
-];
 const hasOptionValue = (options, value) => options.some(option => option.value === value);
 
 // Tab 1 手动录入新赛事
@@ -901,10 +889,7 @@ const queryManagerByWorkId = async (row) => {
                             <el-table-column label="级别" width="110" align="center">
                                 <template #default="{ row }">
                                     <el-select v-model="row.comp_level" placeholder="级别">
-                                        <el-option label="校级" value="校级" />
-                                        <el-option label="省级" value="省级" />
-                                        <el-option label="省部级" value="省部级" />
-                                        <el-option label="国家级" value="国家级" />
+                                        <el-option v-for="option in compLevelOptions" :key="option.value" :label="option.label" :value="option.value" />
                                     </el-select>
                                 </template>
                             </el-table-column>
@@ -912,11 +897,7 @@ const queryManagerByWorkId = async (row) => {
                             <el-table-column label="类型" width="130" align="center">
                                 <template #default="{ row }">
                                     <el-select v-model="row.comp_type" placeholder="类型">
-                                        <el-option label="学科竞赛" value="学科竞赛" />
-                                        <el-option label="创新大赛（原互联网+创新创业大赛）" value="创新创业竞赛" />
-                                        <el-option label="创青春中国青年创新创业大赛" value="创青春中国青年创新创业大赛" />
-                                        <el-option label="挑战杯" value="挑战杯" />
-                                        <el-option label="其他" value="其他" />
+                                        <el-option v-for="option in compTypeOptions" :key="option.value" :label="option.label" :value="option.value" />
                                     </el-select>
                                 </template>
                             </el-table-column>

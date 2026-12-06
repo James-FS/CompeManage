@@ -52,6 +52,8 @@ test('college administrator edits own competition without reassigning or moving 
   await expect(page.getByPlaceholder('请选择赛事负责人')).toBeDisabled()
   await expect(page.getByRole('combobox', { name: '所属单位', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+  await page.locator('.el-form-item').filter({ hasText: '赛事类型' }).locator('.el-select').click()
+  await expect(page.getByRole('option', { name: '体育竞赛', exact: true })).toBeVisible()
 })
 
 test('direct editing of another competition returns to the list', async ({ page }) => {
