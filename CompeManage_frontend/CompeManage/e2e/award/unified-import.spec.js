@@ -13,7 +13,7 @@ const directory = [
 ]
 
 function spreadsheet(entries) {
-  const headers = ['序号', '赛事名称', '学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', '获奖时间（年/月）', '获奖类别', '获奖等级', '指导教师工号', '备注']
+  const headers = ['序号', '赛事名称', '成员学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', '获奖时间（年/月）', '获奖类别', '获奖等级', '指导教师工号', '备注']
   const rows = entries.map((entry, i) => [i + 1, entry[0], `00010${i}`, `学生${i}`, '学院甲', '专业甲', '同名项目', '2026-10', '省级', '一等奖', '', ''])
   const book = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([headers, ...rows]), '获奖名单')
@@ -104,7 +104,7 @@ test('只填名称匹配当年赛事、批量消歧、部分导入、失败导�
   const book = XLSX.read(Buffer.concat(chunks), { type: 'buffer' })
   const failed = XLSX.utils.sheet_to_json(book.Sheets['校验失败名单'])
   expect(failed).toHaveLength(1)
-  expect(failed[0]).toMatchObject({ 赛事名称: '不存在的赛事', 学号: '000104' })
+  expect(failed[0]).toMatchObject({ 赛事名称: '不存在的赛事', 成员学号: '000104' })
   expect(failed[0]).not.toHaveProperty('赛事年份')
   expect(failed[0]).not.toHaveProperty('赛事编号')
   await page.locator('.el-checkbox').filter({ hasText: '只看失败行' }).click()
@@ -121,7 +121,7 @@ test('只填名称匹配当年赛事、批量消歧、部分导入、失败导�
   expect(submissions[0].slice(2, 4).every(row => row.comp_id === 4)).toBe(true)
   expect(submissions[0].every(row => !('comp_year' in row) && !('comp_code' in row))).toBe(true)
   expect(submissions[1]).toHaveLength(1)
-  expect(submissions[1][0].student_id).toBe('000104')
+  expect(submissions[1][0].member_student_ids).toBe('000104')
   await page.screenshot({ path: 'test-results/unified-award-import.png', fullPage: true })
 })
 

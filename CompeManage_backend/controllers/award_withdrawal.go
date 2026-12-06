@@ -19,11 +19,14 @@ const awardStatusWithdrawn = "withdrawn"
 var errAwardSubmissionChanged = errors.New("申报状态已变化，请刷新后重试")
 
 func isStudentAwardSubmitter(award models.Award, studentID uint) bool {
-	if award.Source != "supplement" || award.Register.ID == 0 || award.Register.CompID != award.CompID || studentID == 0 {
+	if award.Source != "supplement" || studentID == 0 || (award.Register.ID != 0 && award.Register.CompID != award.CompID) {
 		return false
 	}
 	if award.SubmittedBy != nil {
 		return *award.SubmittedBy == studentID
+	}
+	if award.Register.ID == 0 {
+		return false
 	}
 	// A legacy individual submission could only include the submitting student.
 	if award.ParticipationType == "individual" && len(award.Members) == 1 {
@@ -34,6 +37,25 @@ func isStudentAwardSubmitter(award models.Award, studentID uint) bool {
 	reg := award.Register
 	return reg.LeaderID == studentID && reg.SupplementTime != nil &&
 		reg.Status == models.RegistrationSupplementPending && !reg.CreatedAt.IsZero() && reg.CreatedAt.Equal(reg.UpdatedAt)
+}
+
+func canResubmitStudentAward(award models.Award, studentID uint) bool {
+	if award.Source != "supplement" || (award.Register.ID != 0 && award.Register.CompID != award.CompID) {
+		return false
+	}
+	switch award.Status {
+	case awardStatusWithdrawn:
+		return isStudentAwardSubmitter(award, studentID)
+	case "rejected":
+		for _, member := range award.Members {
+			if member.StudentID == studentID {
+				return true
+			}
+		}
+		return len(award.Members) == 0 && isStudentAwardSubmitter(award, studentID)
+	default:
+		return false
+	}
 }
 
 func studentAwardSubmissionConflict(c *gin.Context) {
@@ -82,6 +104,9 @@ func WithdrawStudentAward(c *gin.Context) {
 			"status": awardStatusWithdrawn, "withdrawn_at": tx.NowFunc(), "submitted_by": studentID,
 		}).Error; err != nil {
 			return err
+		}
+		if award.RegID == 0 {
+			return nil
 		}
 		return tx.Model(&models.Register{}).
 			Where("id = ? AND supplement_time IS NOT NULL AND status = ?", award.RegID, models.RegistrationSupplementPending).

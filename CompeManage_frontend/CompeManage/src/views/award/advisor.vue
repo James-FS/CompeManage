@@ -17,7 +17,7 @@ const form = reactive({
   get proof_url() { return proofFiles.value.find(file => file.url)?.url || '' },
 })
 const statuses = { draft: { text: '待审核', type: 'warning' }, rejected: { text: '已退回', type: 'danger' }, approved: { text: '已通过', type: 'success' }, withdrawn: { text: '已撤回', type: 'info' } }
-const rules = Object.fromEntries(['project_name', 'award_category', 'award_name', 'award_date', 'proof_url'].map(key => [key, [{ required: true, message: '请填写此项', trigger: 'change' }]]))
+const rules = Object.fromEntries(['award_category', 'award_name', 'award_date', 'proof_url'].map(key => [key, [{ required: true, message: '请填写此项', trigger: 'change' }]]))
 const date = value => value ? value.slice(0, 10) : '—'
 const showError = error => { if (!error.messageShown) ElMessage.error(error.message || '操作失败，请稍后重试') }
 let sequence = 0
@@ -96,6 +96,7 @@ onMounted(fetchList)
       <el-table v-loading="loading" :data="list">
         <el-table-column prop="comp_name" label="赛事" min-width="180" />
         <el-table-column prop="project_name" label="项目名称" min-width="180" />
+        <el-table-column prop="track" label="赛道名称" min-width="130" show-overflow-tooltip />
         <el-table-column prop="award_level" label="获奖等级" min-width="150" />
         <el-table-column label="获奖日期" width="130"><template #default="{ row }">{{ date(row.award_time) }}</template></el-table-column>
         <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="statuses[row.status]?.type">{{ statuses[row.status]?.text || row.status }}</el-tag></template></el-table-column>
@@ -120,7 +121,8 @@ onMounted(fetchList)
         </el-table>
         <h3>获奖信息</h3>
         <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" :disabled="!detail.can_edit || saving">
-          <el-form-item label="项目名称" prop="project_name"><el-input v-model="form.project_name" maxlength="255" /></el-form-item>
+          <el-form-item label="项目名称（选填）"><el-input v-model="form.project_name" maxlength="255" /></el-form-item>
+          <el-form-item v-if="detail.award.track" label="赛道名称">{{ detail.award.track }}</el-form-item>
           <el-form-item label="获奖类别" prop="award_category"><el-select v-model="form.award_category"><el-option v-for="item in awardCategories" :key="item" :label="item" :value="item" /></el-select></el-form-item>
           <el-form-item label="获奖等级" prop="award_name"><el-select v-model="form.award_name"><el-option v-for="item in awardLevelOptions" :key="item" :label="item" :value="item" /></el-select></el-form-item>
           <el-form-item label="获奖日期" prop="award_date"><el-date-picker v-model="form.award_date" type="date" value-format="YYYY-MM-DD" /></el-form-item>

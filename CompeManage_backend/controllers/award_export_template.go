@@ -23,6 +23,11 @@ type awardExportLayout struct {
 	MinHeight                                          float64
 }
 
+type awardExportTrack struct {
+	AwardID uint
+	Name    string
+}
+
 func awardExportTemplateLayout(kind string) awardExportLayout {
 	if kind == "projects" {
 		return awardExportLayout{"获奖项目", 4, 8, 18, 3, 12, 56.25}
@@ -91,6 +96,9 @@ func buildAwardExportWorkbook(kind, selectedYear, unit string, rowsByYear map[in
 			return fail(err)
 		}
 	}
+	if err := addAwardExportTrackSheet(f, kind, rowsByYear, selectedYear); err != nil {
+		return fail(err)
+	}
 	f.SetActiveSheet(0)
 	return f, nil
 }
@@ -142,6 +150,11 @@ func fillAwardExportSheet(f *excelize.File, sheet string, layout awardExportLayo
 	}
 	for i, row := range rows {
 		r := layout.FirstRow + i
+		if len(row) == layout.Columns+1 {
+			if _, ok := row[layout.Columns].(awardExportTrack); ok {
+				row = row[:layout.Columns]
+			}
+		}
 		if len(row) != layout.Columns {
 			return fmt.Errorf("导出行字段数量不正确")
 		}
@@ -174,6 +187,50 @@ func fillAwardExportSheet(f *excelize.File, sheet string, layout awardExportLayo
 		return err
 	}
 	return f.SetPageLayout(sheet, &excelize.PageLayoutOptions{Orientation: &orientation, Size: &paper, FitToWidth: &width, FitToHeight: &height})
+}
+
+func addAwardExportTrackSheet(f *excelize.File, kind string, grouped map[int][][]interface{}, selectedYear string) error {
+	const sheet = "赛道明细"
+	layout := awardExportTemplateLayout(kind)
+	years := []int{}
+	for year := range grouped {
+		if selectedYear == "" || strconv.Itoa(year) == selectedYear {
+			years = append(years, year)
+		}
+	}
+	sort.Ints(years)
+	rows := [][]interface{}{{"赛事年份", "获奖记录编号", "附件序号", "赛事名称", "参赛项目名称", "获奖成员", "赛道名称"}}
+	for _, year := range years {
+		for _, row := range grouped[year] {
+			if len(row) != layout.Columns+1 {
+				continue
+			}
+			track, ok := row[layout.Columns].(awardExportTrack)
+			if !ok || strings.TrimSpace(track.Name) == "" {
+				continue
+			}
+			competition, project, members := row[2], row[3], row[6]
+			if kind == "students" {
+				competition, project, members = row[6], row[7], fmt.Sprintf("%s（%s）", row[3], row[2])
+			}
+			rows = append(rows, []interface{}{year, track.AwardID, row[0], competition, project, members, track.Name})
+		}
+	}
+	if len(rows) == 1 {
+		return nil
+	}
+	if _, err := f.NewSheet(sheet); err != nil {
+		return err
+	}
+	for i, row := range rows {
+		if err := f.SetSheetRow(sheet, fmt.Sprintf("A%d", i+1), &row); err != nil {
+			return err
+		}
+	}
+	if err := f.SetColWidth(sheet, "A", "C", 15); err != nil {
+		return err
+	}
+	return f.SetColWidth(sheet, "D", "G", 26)
 }
 
 // Excel 不会在服务器写出时自动调整行高；按中英文显示宽度预留多行空间，避免长项目名和团队名单被截断。

@@ -48,6 +48,9 @@ func filterAwardAuditLeader(q *gorm.DB, keyword string) *gorm.DB {
 }
 
 func filterCompetitionAwards(q *gorm.DB, c *gin.Context) *gorm.DB {
+	if track := strings.TrimSpace(c.Query("track")); track != "" {
+		q = q.Where("awards.track = ?", track)
+	}
 	switch category := c.Query("category"); category {
 	case "校级":
 		q = q.Where("awards.award_category IN ?", []string{"校级", "校赛"})

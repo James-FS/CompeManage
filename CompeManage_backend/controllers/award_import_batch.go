@@ -200,7 +200,7 @@ func loadAwardImportLookup(tx *gorm.DB, compID uint, rows []AwardImportRow) (*aw
 			keys = append(keys, database.AwardProjectKey(project))
 		}
 		var awards []models.Award
-		if err := tx.Where("comp_id = ? AND (project_key IN ? OR (project_key IS NULL AND project_name IN ?))", compID, keys, projects[start:end]).Find(&awards).Error; err != nil {
+		if err := tx.Where("comp_id = ? AND (project_key IN ? OR (project_key IS NULL AND project_name IN ?))", compID, keys, projects[start:end]).Where("import_row_key IS NULL").Find(&awards).Error; err != nil {
 			return nil, err
 		}
 		for _, award := range awards {
@@ -380,13 +380,20 @@ func writeAwardImportRows(tx *gorm.DB, scope *UserAccessScope, compID uint, rows
 			return
 		}
 	}
-	for start := 0; start < len(regIDs); start += awardImportBatchSize {
-		if err = tx.Model(&models.Register{}).Where("id IN ? AND comp_id = ? AND status IN ?", regIDs[start:min(start+awardImportBatchSize, len(regIDs))], compID, []int{1, 4}).Update("status", 4).Error; err != nil {
-			return
-		}
+	if err = markImportedAwardRegistrations(tx, compID, regIDs); err != nil {
+		return
 	}
 	created, teams = len(members), len(keys)
 	return
+}
+
+func markImportedAwardRegistrations(tx *gorm.DB, compID uint, regIDs []uint) error {
+	for start := 0; start < len(regIDs); start += awardImportBatchSize {
+		if err := tx.Model(&models.Register{}).Where("id IN ? AND comp_id = ? AND status IN ?", regIDs[start:min(start+awardImportBatchSize, len(regIDs))], compID, []int{1, 4}).Update("status", 4).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (data *awardImportLookup) teacher(username string) (models.User, error) {

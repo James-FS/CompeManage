@@ -113,7 +113,9 @@ const getAwardStatusTag = (status) => awardStatusMap[status] || { type: 'info', 
 const getAwardSourceTag = (source) => awardSourceMap[source] || { type: 'info', text: '未标注' }
 
 const getAwardCompName = (award) => award.comp_name || award?.competition?.comp_name || award?.register?.competition?.comp_name || '未关联赛事'
-const getAwardTeamName = (award) => award.project_name || award.team_name || award?.register?.team_name || '个人参赛'
+const getAwardTeamName = (award) => award.source === 'supplement'
+  ? award.project_name ?? award.team_name ?? ''
+  : award.project_name || award.team_name || award.register?.team_name || ''
 
 const formatDateTime = (value) => {
   if (!value) return '--'
@@ -183,7 +185,7 @@ const goResubmit = (award) => {
   const compName = getAwardCompName(award)
   sessionStorage.setItem('resubmitAward', JSON.stringify({
     comp_id: award.comp_id,
-    award_id: award.status === 'withdrawn' ? award.id : undefined,
+    award_id: award.id,
     comp_name: compName,
     participation_type: award.participation_type,
     award_category: award.award_category,
@@ -193,6 +195,7 @@ const goResubmit = (award) => {
     award_level: award.award_level,
     award_name: award.award_name,
     team_name: getAwardTeamName(award),
+    track: award.track,
     proof_url: award.proof_url || '',
     proof_urls: award.proof_urls,
     update_time: award.update_time,
@@ -380,7 +383,8 @@ onMounted(() => {
               <div class="award-head">
                 <div class="title-wrap">
                   <h4 class="comp-title">{{ getAwardCompName(award) }}</h4>
-                  <p class="team-name">参赛项目：{{ getAwardTeamName(award) }}</p>
+                  <p v-if="getAwardTeamName(award)" class="team-name">参赛项目：{{ getAwardTeamName(award) }}</p>
+                  <p v-if="award.track" class="team-name">赛道：{{ award.track }}</p>
                 </div>
 
                 <div class="tag-group">
@@ -432,7 +436,7 @@ onMounted(() => {
                   </a>
                 </div>
 
-                <div v-if="tab.name === 'declaration' && award.can_manage_submission && ['draft', 'withdrawn'].includes(award.status)" class="award-actions">
+                <div v-if="tab.name === 'declaration' && ((award.status === 'draft' && award.can_manage_submission) || (award.status === 'withdrawn' && award.can_resubmit))" class="award-actions">
                   <el-button v-if="award.status === 'draft'" type="danger" plain size="small" :loading="withdrawingAwardId === award.id"
                     :disabled="withdrawingAwardId !== null" @click="withdrawAward(award)">撤回申报</el-button>
                   <el-button v-else type="primary" size="small" @click="goResubmit(award)">修改后重新提交</el-button>
@@ -441,7 +445,7 @@ onMounted(() => {
               <div class="reject-box" v-if="tab.name === 'declaration' && award.status === 'rejected'">
                 <span v-if="award.reject_reason">驳回原因：{{ award.reject_reason }}</span>
                 <span v-else>审核未通过</span>
-                <el-button type="primary" size="small" class="resubmit-btn" @click="goResubmit(award)">
+                <el-button v-if="award.can_resubmit" type="primary" size="small" class="resubmit-btn" @click="goResubmit(award)">
                   重新申报
                 </el-button>
               </div>

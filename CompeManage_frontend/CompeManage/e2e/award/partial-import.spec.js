@@ -4,7 +4,7 @@ import { mockAwardSession } from '../helpers/award-mock.js'
 
 function spreadsheet(size, invalidLevels = false, timeHeader = '获奖时间（年/月）') {
   const workbook = XLSX.utils.book_new()
-  const headers = ['序号', '学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', timeHeader, '获奖类别', '获奖等级', '备注']
+  const headers = ['序号', '成员学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', timeHeader, '获奖类别', '获奖等级', '备注']
   const rows = Array.from({ length: size }, (_, i) => [i + 1, String(i).padStart(6, '0'), '', '', '', `项目${i}`, '2026-10', '省级', invalidLevels && i >= size - 10 ? '国家级' : '一等奖', ''])
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([headers, ...rows]), '获奖名单')
   return { name: `${size}行.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) }
@@ -23,9 +23,9 @@ async function respond(route, rows) {
 test.beforeEach(async ({ page }) => {
   await mockAwardSession(page)
   await page.route('**/api/award/import/preview?*', route => {
-    const rows = route.request().postDataJSON().rows.map(row => row.student_id === '999999'
-      ? { ...row, name: '', college: '', major: '', student_error: '学号不存在或不是学生账号' }
-      : { ...row, name: `学生${row.student_id}`, college: '学院甲', major: '专业甲' })
+    const rows = route.request().postDataJSON().rows.map(row => row.member_student_ids === '999999'
+      ? { ...row, team_members: [], student_error: '学号不存在或不是学生账号' }
+      : { ...row, team_members: row.member_student_ids.split(/[,，、]/).map(number => ({ student_id: number, name: `学生${number}`, college: '学院甲', major: '专业甲' })) })
     return respond(route, rows)
   })
 })
@@ -45,6 +45,10 @@ test('单赛事预览按含前导零的学号回填三列，改成未知学号�
   await studentID.fill('000024')
   await studentID.press('Enter')
   await expect(row).toContainText('学生000024')
+  await studentID.fill('000024、000025,000026')
+  await studentID.press('Enter')
+  await expect(row).toContainText('学生000025')
+  await expect(row).toContainText('学生000026')
 })
 
 test('单赛事导入超时保留待导入行，并提供核实入口', async ({ page }) => {
@@ -87,7 +91,7 @@ test('13行部分导入全部保留并显示状态，导出失败名单，修正
   const book = XLSX.read(Buffer.concat(chunks), { type: 'buffer' })
   const exported = XLSX.utils.sheet_to_json(book.Sheets['校验失败名单'])
   expect(exported).toHaveLength(10)
-  expect(exported[0]).toMatchObject({ 序号: 4, 学号: '000003', 校验失败原因: '学生姓名与系统学号不匹配' })
+  expect(exported[0]).toMatchObject({ 序号: 4, 成员学号: '000003', 校验失败原因: '学生姓名与系统学号不匹配' })
   await page.screenshot({ path: 'test-results/award-partial-import.png', fullPage: true })
   await dialog.getByRole('button', { name: '定位修改', exact: true }).first().click()
   const preview = page.locator('.preview-table .el-table__body tbody tr')
@@ -104,7 +108,7 @@ test('13行部分导入全部保留并显示状态，导出失败名单，修正
   await expect(page).toHaveURL(/award\/import\/1/)
   await expect(page.getByRole('button', { name: '提交导入', exact: true })).toBeDisabled()
   expect(submissions[1]).toHaveLength(10)
-  expect(submissions[1].every(row => Number(row.student_id) >= 3)).toBe(true)
+  expect(submissions[1].every(row => Number(row.member_student_ids) >= 3)).toBe(true)
 })
 
 test('已有学生重复导入计为跳过，不计为新增成功或校验失败', async ({ page }) => {
@@ -138,7 +142,7 @@ test('1000行中存在基础校验错误仍可提交有效行，返回990成功1
   await expect(dialog).toContainText('本次导入 1000 行，其中 10 行校验失败，990 行成功导入。')
   expect(submitted).toBe(1000)
   await expect(page.locator('.preview-table .el-table__body tbody tr')).toHaveCount(50)
-  await expect(page.getByText('导入数据预览（1000 名学生）', { exact: true })).toBeVisible()
+  await expect(page.getByText('导入数据预览（1000 条获奖，1000 人次）', { exact: true })).toBeVisible()
 })
 
 test('全部成功后停留预览，修改一行后仅该行重新提交并更新为已存在状态', async ({ page }) => {
@@ -163,6 +167,6 @@ test('全部成功后停留预览，修改一行后仅该行重新提交并更�
   await page.getByRole('button', { name: '提交导入', exact: true }).click()
   await expect(preview.first().getByText('已存在，已跳过', { exact: true })).toBeVisible()
   expect(submissions[1]).toHaveLength(1)
-  expect(submissions[1][0].student_id).toBe('000100')
+  expect(submissions[1][0].member_student_ids).toBe('000100')
   await expect(preview.getByText('导入成功', { exact: true })).toHaveCount(12)
 })

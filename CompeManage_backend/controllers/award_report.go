@@ -87,6 +87,10 @@ func ExportAwardReport(c *gin.Context) {
 		utils.InternalServerError(c, "生成汇总表失败", err)
 		return
 	}
+	if err := addAwardExportTrackSheet(f, "projects", projRows, year); err != nil {
+		utils.InternalServerError(c, "生成赛道明细失败", err)
+		return
+	}
 	f.SetActiveSheet(0)
 
 	buffer, err := f.WriteToBuffer()

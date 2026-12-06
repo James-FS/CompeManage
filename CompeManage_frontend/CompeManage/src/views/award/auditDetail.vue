@@ -221,8 +221,9 @@ onMounted(() => {
           <!-- 团队/项目名称 -->
           <div class="award-item">
             <div class="item-label">参赛项目名称</div>
-            <div class="item-value">{{ detail.team_name || '（个人参赛）' }}</div>
+            <div class="item-value">{{ detail.team_name || '未填写' }}</div>
           </div>
+          <div v-if="detail.track" class="award-item"><div class="item-label">赛道名称</div><div class="item-value">{{ detail.track }}</div></div>
 
           <div class="award-item"><div class="item-label">参赛类型</div><div class="item-value">{{ detail.participation_type === 'team' ? '团队赛' : detail.participation_type === 'individual' ? '个人赛' : (hasMultipleTeammates ? '团队赛' : '个人赛') }}</div></div>
           <div class="award-item"><div class="item-label">备注</div><div class="item-value" style="white-space: pre-wrap">{{ detail.remark || '无' }}</div></div>

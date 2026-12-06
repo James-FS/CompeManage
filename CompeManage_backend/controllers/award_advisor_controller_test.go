@@ -74,7 +74,6 @@ func TestAdvisorUpdateResubmitsAndLogsAtomically(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .* FROM `awards`.*FOR UPDATE").WithArgs(7, 1).WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "reg_id", "project_name", "status", "source", "update_time", "proof_url"}).AddRow(7, 5, 2, "原项目", "rejected", "supplement", now, "/api/file/download/award_proof/proof.pdf"))
 	mock.ExpectQuery("SELECT count.*FROM `awards`.*aa.username.*cd.delete_time").WithArgs("T001", 7).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	mock.ExpectQuery("SELECT count.*FROM `awards`.*project_key").WithArgs(5, 7, database.AwardProjectKey("修正项目"), "修正项目").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	// Neither members nor advisors can be changed through this endpoint.
 	mock.ExpectExec("UPDATE `awards` SET `audit_time`=.*,`auditor_id`=.*,`award_category`=.*,`award_level`=.*,`award_name`=.*,`award_time`=.*,`project_key`=.*,`project_name`=.*,`proof_url`=.*,`reject_reason`=.*,`remark`=.*,`status`=.*,`update_time`=.*").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO `award_changes`").WillReturnResult(sqlmock.NewResult(1, 1))

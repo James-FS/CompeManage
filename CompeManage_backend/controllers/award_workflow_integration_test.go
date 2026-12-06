@@ -304,12 +304,16 @@ func TestAwardWorkflowMySQL(t *testing.T) {
 		studentProofURL := buildDownloadURL(studentProof.BizType, studentProof.FileHash, studentProof.OriginalName)
 		require.Greater(t, len(studentProofURL), 255)
 		require.NoError(t, db.Create(&studentProof).Error)
-		body := map[string]interface{}{"comp_id": school.ID, "team_name": a.ProjectName, "award_level": "国家级一等奖", "award_name": "一等奖", "proof_url": studentProofURL, "members": []map[string]interface{}{{"name": studentB.Realname, "student_id": studentB.Username, "college": studentB.College, "phone": "13800000000", "is_leader": true}}}
+		body := map[string]interface{}{"comp_id": school.ID, "team_name": a.ProjectName, "award_level": "国家级一等奖", "award_name": "一等奖", "award_date": "2026-10-01", "proof_url": studentProofURL, "members": []map[string]interface{}{
+			{"name": studentA.Realname, "student_id": studentA.Username, "college": studentA.College, "phone": "13800000001", "is_leader": true},
+			{"name": studentB.Realname, "student_id": studentB.Username, "college": studentB.College, "phone": "13800000000"},
+		}}
 		body["advisors"] = []map[string]string{{"username": teacherA.Username, "name": teacherA.Realname}}
 		w := invoke("POST", "/supplement", "student", nil, studentB.ID, body, SubmitStudentAwardSupplement)
 		require.Equal(t, 400, w.Code, w.Body.String())
 		body["comp_id"] = other.ID
 		body["team_name"] = "学生补录项目"
+		body["members"] = []map[string]interface{}{{"name": studentB.Realname, "student_id": studentB.Username, "college": studentB.College, "phone": "13800000000", "is_leader": true}}
 		body["proof_url"] = studentProofURL + strings.Repeat("a", maxAwardProofURLBytes)
 		w = invoke("POST", "/supplement", "student", nil, studentB.ID, body, SubmitStudentAwardSupplement)
 		require.Equal(t, 400, w.Code, w.Body.String())
@@ -335,6 +339,8 @@ func TestAwardWorkflowMySQL(t *testing.T) {
 			{"name": studentB.Realname, "student_id": studentB.Username, "college": studentB.College, "phone": "13800000002", "email": "b@example.com", "is_leader": false},
 		}
 		require.NoError(t, db.Model(&supplement).Update("status", "rejected").Error)
+		require.NoError(t, db.First(&supplement, supplement.ID).Error)
+		body["award_id"], body["update_time"] = supplement.ID, supplement.UpdatedAt
 		w = invoke("POST", "/supplement", "student", nil, studentB.ID, body, SubmitStudentAwardSupplement)
 		require.Equal(t, 200, w.Code, w.Body.String())
 		require.NoError(t, db.Preload("Members").First(&supplement, supplement.ID).Error)

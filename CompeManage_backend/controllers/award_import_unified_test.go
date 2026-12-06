@@ -149,10 +149,11 @@ func TestUnifiedAwardBrowserMySQL(t *testing.T) {
 	require.NoError(t, err, string(output))
 	t.Log(string(output))
 	var awards []models.Award
-	require.NoError(t, db.Preload("Members").Preload("Advisors").Order("comp_id").Find(&awards).Error)
-	require.Len(t, awards, 2)
+	require.NoError(t, db.Preload("Members").Preload("Advisors").Order("comp_id, id").Find(&awards).Error)
+	require.Len(t, awards, 3)
 	require.Len(t, awards[0].Members, 2)
 	require.Len(t, awards[1].Members, 1)
+	require.Len(t, awards[2].Members, 1)
 	for _, award := range awards {
 		require.Equal(t, "approved", award.Status)
 		require.Len(t, award.Advisors, 1)
@@ -177,13 +178,16 @@ func TestUnifiedAwardTemplateAndParser(t *testing.T) {
 	headers, err := f.GetRows("获奖名单")
 	require.NoError(t, err)
 	require.Equal(t, unifiedAwardHeaders(), headers[0])
+	require.Equal(t, "示例", headers[1][0])
+	require.Equal(t, "001234、001235、001236", headers[1][2])
+	require.Equal(t, "001001、001002", headers[1][8])
 	require.NotContains(t, headers[0], "赛事编号")
 	require.NotContains(t, headers[0], "赛事年份")
 	directory, err := f.GetRows("可填报赛事目录")
 	require.NoError(t, err)
 	require.Equal(t, [][]string{{"赛事名称"}, {"测试竞赛"}}, directory)
-	values := []interface{}{1, "测试竞赛", "000123", "学生甲", "学院甲", "专业甲", "同名项目", "2026-10", "省级", "一等奖", "00101,00102", "备注"}
-	require.NoError(t, f.SetSheetRow("获奖名单", "A2", &values))
+	values := []interface{}{1, "测试竞赛", "000123、000124", "", "算法赛道", "2026-10", "省级", "一等奖", "00101、00102", "备注"}
+	require.NoError(t, f.SetSheetRow("获奖名单", "A3", &values))
 	// Spreadsheet serialization must preserve leading zeros and original row numbers.
 	buffer, err := f.WriteToBuffer()
 	require.NoError(t, err)
@@ -214,13 +218,13 @@ func TestUnifiedAwardTemplateAndParser(t *testing.T) {
 			require.False(t, style.Font.Bold, "%s data font weight", label)
 			require.Equal(t, "center", style.Alignment.Vertical, "%s vertical alignment", label)
 			horizontal := "center"
-			if label == "赛事名称" || label == "参赛项目名称" {
+			if row != "2" && (label == "赛事名称" || label == "参赛项目名称") {
 				horizontal = "left"
 			}
 			require.Equal(t, horizontal, style.Alignment.Horizontal, "%s horizontal alignment", label)
 		}
 	}
-	for _, col := range []string{"C", "H", "K"} {
+	for _, col := range []string{"C", "F", "I"} {
 		styleID, err := loaded.GetCellStyle("获奖名单", col+"5001")
 		require.NoError(t, err)
 		style, err := loaded.GetStyle(styleID)
@@ -232,18 +236,21 @@ func TestUnifiedAwardTemplateAndParser(t *testing.T) {
 	rows, err := parseUnifiedAwardSheet(sheet)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	require.Equal(t, "000123", rows[0].StudentNumber)
+	require.Equal(t, "000123、000124", *rows[0].MemberStudentIDs)
+	require.Empty(t, rows[0].ProjectName)
+	require.Equal(t, "算法赛道", rows[0].Track)
 	require.Empty(t, rows[0].CompCode)
 	require.Empty(t, rows[0].CompYear)
 	require.Equal(t, "00101 00102", rows[0].AdvisorUsernames)
-	require.Equal(t, 2, rows[0].RowNumber)
-	// Reordered columns work without any year/code fields.
+	require.Equal(t, 3, rows[0].RowNumber)
+	// Removing the example and reordering columns still leaves the real row.
+	sheet = append(sheet[:1], sheet[2:]...)
 	sheet[0][1], sheet[0][2] = sheet[0][2], sheet[0][1]
 	sheet[1][1], sheet[1][2] = sheet[1][2], sheet[1][1]
 	rows, err = parseUnifiedAwardSheet(sheet)
 	require.NoError(t, err)
 	require.Equal(t, "测试竞赛", rows[0].CompName)
-	require.Equal(t, "000123", rows[0].StudentNumber)
+	require.Equal(t, "000123、000124", *rows[0].MemberStudentIDs)
 	require.Empty(t, rows[0].CompCode)
 	_, err = parseUnifiedAwardSheet([][]string{awardTemplateHeaders})
 	require.ErrorContains(t, err, "统一导入模板")
@@ -287,13 +294,13 @@ func TestUnifiedAwardRequestAndSummary(t *testing.T) {
 	f, err := newUnifiedAwardTemplate(nil)
 	require.NoError(t, err)
 	defer f.Close()
-	values := []interface{}{1, "赛事甲", "0001", "学生甲", "学院甲", "专业甲", "项目甲", "2026-10", "省级", "一等奖", "", ""}
+	values := []interface{}{1, "赛事甲", "0001", "项目甲", "", "2026-10", "省级", "一等奖", "", ""}
 	require.NoError(t, f.SetSheetRow("获奖名单", "A2", &values))
 	buffer, err := f.WriteToBuffer()
 	require.NoError(t, err)
 	parsed, err = readUnifiedAwardImport(upload(buffer.Bytes()))
 	require.NoError(t, err)
-	require.Equal(t, "0001", parsed[0].StudentNumber)
+	require.Equal(t, "0001", *parsed[0].MemberStudentIDs)
 	for _, size := range []int{0, 5001} {
 		body, err := json.Marshal(gin.H{"rows": make([]AwardImportRow, size)})
 		require.NoError(t, err)
