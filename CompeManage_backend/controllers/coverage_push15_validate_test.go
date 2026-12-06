@@ -100,10 +100,10 @@ func TestValidateAwardImportTeams_CategoryConflict(t *testing.T) {
 	key := database.AwardProjectKey("项目A")
 	lookup := emptyLookup()
 	lookup.awards[key] = []models.Award{{
-		BaseModel:      models.BaseModel{ID: 1},
-		Status:         "approved",
-		AwardCategory:  "国家级",
-		AwardName:      "一等奖",
+		BaseModel:     models.BaseModel{ID: 1},
+		Status:        "approved",
+		AwardCategory: "国家级",
+		AwardName:     "一等奖",
 	}}
 	errorsByTeam := validateAwardImportTeams(lookup, []AwardImportRow{importRow("S001", "项目A")})
 	assert.Contains(t, errorsByTeam[key], "与已有团队的类别、等级或时间冲突")
@@ -274,14 +274,13 @@ func TestValidateAwardRows_AutoFillByStudentNumber(t *testing.T) {
 		sqlmock.NewRows([]string{"id", "comp_id", "project_key", "project_name"}))
 
 	row := importRow("S001", "项目A")
-	row.Name = "张三"       // 与系统一致
-	row.College = "计算机学院" // 与系统不一致，应被覆盖
-	row.Major = "软件工程"    // 与系统不一致，应被覆盖
+	row.Name, row.College, row.Major = "", "", ""
 	result, bad, err := validateAwardRows(database.DB, 1, []AwardImportRow{row}, false)
 	assert.NoError(t, err)
 	assert.Equal(t, 0, bad) // 一键填充后不报错
 	assert.Empty(t, result[0].Error)
 	// 系统数据覆盖导入行
+	assert.Equal(t, "张三", result[0].Name)
 	assert.Equal(t, "数学学院", result[0].College)
 	assert.Equal(t, "统计学", result[0].Major)
 }

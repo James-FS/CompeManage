@@ -117,6 +117,7 @@ export const api = {
   deleteAward: (id) => del(`/api/award/${id}`),
   batchDeleteAwards: (comp_id, ids) => post('/api/award/batch-delete', { comp_id: Number(comp_id), ids }),
   getAwardTemplate: (comp_id) => get(`/api/award/export-template?comp_id=${comp_id}`, {}, { responseType: 'blob' }),
+  previewAwardImport: (comp_id, rows) => post(`/api/award/import/preview?comp_id=${comp_id}`, { rows }, { timeout: 120000, handleErrorLocally: true }),
   getUnifiedAwardTemplate: () => get('/api/award/import/unified/template', {}, { responseType: 'blob' }),
   previewUnifiedAwards: (rows) => post('/api/award/import/unified/preview', { rows }, { timeout: 120000, handleErrorLocally: true }),
   importUnifiedAwards: (rows) => post('/api/award/import/unified', { rows }, { timeout: 120000, handleErrorLocally: true }),
