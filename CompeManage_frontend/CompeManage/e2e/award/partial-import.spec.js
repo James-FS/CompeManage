@@ -5,7 +5,7 @@ import { mockAwardSession } from '../helpers/award-mock.js'
 function spreadsheet(size, invalidLevels = false, timeHeader = '获奖时间（年/月）') {
   const workbook = XLSX.utils.book_new()
   const headers = ['序号', '学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', timeHeader, '获奖类别', '获奖等级', '备注']
-  const rows = Array.from({ length: size }, (_, i) => [i + 1, String(i).padStart(6, '0'), `学生${i}`, '学院甲', '专业甲', `项目${i}`, '2026-10', '省级', invalidLevels && i >= size - 10 ? '国家级' : '一等奖', ''])
+  const rows = Array.from({ length: size }, (_, i) => [i + 1, String(i).padStart(6, '0'), '', '', '', `项目${i}`, '2026-10', '省级', invalidLevels && i >= size - 10 ? '国家级' : '一等奖', ''])
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([headers, ...rows]), '获奖名单')
   return { name: `${size}行.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) }
 }
@@ -20,8 +20,34 @@ async function respond(route, rows) {
   } } })
 }
 
-test('单赛事导入超时保留待导入行，并提供核实入口', async ({ page }) => {
+test.beforeEach(async ({ page }) => {
   await mockAwardSession(page)
+  await page.route('**/api/award/import/preview?*', route => {
+    const rows = route.request().postDataJSON().rows.map(row => row.student_id === '999999'
+      ? { ...row, name: '', college: '', major: '', student_error: '学号不存在或不是学生账号' }
+      : { ...row, name: `学生${row.student_id}`, college: '学院甲', major: '专业甲' })
+    return respond(route, rows)
+  })
+})
+
+test('单赛事预览按含前导零的学号回填三列，改成未知学号后清空', async ({ page }) => {
+  await page.goto('/#/award/import/1')
+  await page.locator('input[type=file]').setInputFiles(spreadsheet(1))
+  const row = page.locator('.preview-table .el-table__body tbody tr').first()
+  await expect(row).toContainText('学生000000')
+  await expect(row).toContainText('学院甲')
+  await expect(row).toContainText('专业甲')
+  const studentID = row.locator('input').first()
+  await studentID.fill('999999')
+  await studentID.press('Tab')
+  await expect(row).toContainText('学号不存在或不是学生账号')
+  await expect(row).not.toContainText('学生000000')
+  await studentID.fill('000024')
+  await studentID.press('Enter')
+  await expect(row).toContainText('学生000024')
+})
+
+test('单赛事导入超时保留待导入行，并提供核实入口', async ({ page }) => {
   await page.route('**/api/award/import?*', route => route.fulfill({ status: 408, json: { code: 408 } }))
   await page.goto('/#/award/import/1')
   await page.locator('input[type=file]').setInputFiles(spreadsheet(1))
@@ -36,7 +62,6 @@ test('单赛事导入超时保留待导入行，并提供核实入口', async ({
 
 test('13行部分导入全部保留并显示状态，导出失败名单，修正后仅重交失败行', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1100 })
-  await mockAwardSession(page)
   const submissions = []
   await page.route('**/api/award/import?*', async route => {
     const input = route.request().postDataJSON().rows
@@ -73,7 +98,7 @@ test('13行部分导入全部保留并显示状态，导出失败名单，修正
   await expect(page.locator('.preview-table').getByRole('columnheader', { name: '获奖时间', exact: true })).toBeVisible()
   await expect(page.locator('.preview-table').getByRole('columnheader', { name: '导入状态', exact: true })).toBeVisible()
   await page.screenshot({ path: 'test-results/award-import-status.png', fullPage: true })
-  for (let i = 3; i < 13; i++) await preview.nth(i).locator('input').nth(1).fill(`修正学生${i}`)
+  for (let i = 3; i < 13; i++) await preview.nth(i).locator('input').first().fill(String(i + 100).padStart(6, '0'))
   await page.getByRole('button', { name: '提交导入', exact: true }).click()
   await expect(preview.getByText('导入成功', { exact: true })).toHaveCount(13)
   await expect(page).toHaveURL(/award\/import\/1/)
@@ -83,7 +108,6 @@ test('13行部分导入全部保留并显示状态，导出失败名单，修正
 })
 
 test('已有学生重复导入计为跳过，不计为新增成功或校验失败', async ({ page }) => {
-  await mockAwardSession(page)
   await page.route('**/api/award/import?*', async route => {
     const rows = route.request().postDataJSON().rows.map((row, i) => ({ ...row, existing: i < 3, import_status: i < 3 ? 'existing' : 'failed', error: i < 3 ? '' : '学号不存在' }))
     await respond(route, rows)
@@ -100,7 +124,6 @@ test('已有学生重复导入计为跳过，不计为新增成功或校验失�
 })
 
 test('1000行中存在基础校验错误仍可提交有效行，返回990成功10失败', async ({ page }) => {
-  await mockAwardSession(page)
   let submitted = 0
   await page.route('**/api/award/import?*', async route => {
     const input = route.request().postDataJSON().rows
@@ -119,7 +142,6 @@ test('1000行中存在基础校验错误仍可提交有效行，返回990成功1
 })
 
 test('全部成功后停留预览，修改一行后仅该行重新提交并更新为已存在状态', async ({ page }) => {
-  await mockAwardSession(page)
   const submissions = []
   await page.route('**/api/award/import?*', async route => {
     const rows = route.request().postDataJSON().rows
@@ -135,12 +157,12 @@ test('全部成功后停留预览，修改一行后仅该行重新提交并更�
   await expect(preview.getByText('导入成功', { exact: true })).toHaveCount(13)
   await expect(page).toHaveURL(/award\/import\/1/)
   await expect(page.getByRole('button', { name: '提交导入', exact: true })).toBeDisabled()
-  await preview.first().locator('input').nth(1).fill('修改姓名')
+  await preview.first().locator('input').first().fill('000100')
   await expect(preview.first().getByText('待导入', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '提交导入', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: '提交导入', exact: true }).click()
   await expect(preview.first().getByText('已存在，已跳过', { exact: true })).toBeVisible()
   expect(submissions[1]).toHaveLength(1)
-  expect(submissions[1][0].student_id).toBe('000000')
+  expect(submissions[1][0].student_id).toBe('000100')
   await expect(preview.getByText('导入成功', { exact: true })).toHaveCount(12)
 })

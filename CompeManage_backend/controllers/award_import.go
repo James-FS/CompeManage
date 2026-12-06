@@ -26,7 +26,7 @@ var awardTemplateNotes = []string{
 	"2. 获奖等级：指特等奖、一等奖、二等奖、三等奖，冠军（金奖）等同于一等奖，亚军（银奖）等同于二等奖，季军（铜奖）等同于三等奖。如冠亚季军、金银铜奖从一等奖获奖者中决出，则按一等奖计算。",
 	"3. 一行只能填写1个学生。学生须为我校全日制本科生（不含继续教育、二级学院），学号务必准确（否则影响奖励发放）。",
 	"4. 获奖时间填写 YYYY-MM 或 YYYY.MM；日期版模板中的 YYYY-MM-DD 也可导入并按月份保存。同一赛事内项目名称相同视为同一团队，类别、等级、时间必须一致。",
-	"5. 所属单位和专业需填写完整名称。",
+	"5. 学生姓名、所属单位和所在专业由系统按学号填充，可留空。",
 	"6. 指导教师只需填写教职工工号；教师、赛事负责人、专家、院负责人和校负责人均可担任指导教师。多人可用逗号、空格、顿号或分号分隔，系统按工号自动获取姓名和学院，无需填写教师所在学院；不填表示无指导教师。",
 	"7. 同个团队的参赛项目名称一定要一样：同一赛事内项目名称相同才会归为同一团队，名称不同会被拆成不同团队。",
 }
@@ -40,6 +40,7 @@ type AwardImportRow struct {
 	Competition      *AwardImportCompetition  `json:"competition,omitempty"`
 	Candidates       []AwardImportCompetition `json:"candidates,omitempty"`
 	StudentNumber    string                   `json:"student_id"`
+	StudentError     string                   `json:"student_error,omitempty"`
 	Name             string                   `json:"name"`
 	College          string                   `json:"college"`
 	Major            string                   `json:"major"`
@@ -604,6 +605,9 @@ func parseAwardSheet(rows [][]string) ([]AwardImportRow, error) {
 		}
 	}
 	for _, h := range awardImportHeaders[1:9] {
+		if h == "学生姓名" || h == "所属单位" || h == "所在专业" {
+			continue
+		}
 		if h == "获奖时间（年/月）" {
 			if _, ok := columns[h]; !ok {
 				_, dateTemplateOK := columns["获奖时间（年/月/日）"]
@@ -715,9 +719,15 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 		r.NeedsProjectKey = false
 		r.Resolved = nil
 		r.StudentNumber = strings.TrimSpace(r.StudentNumber)
-		r.Name = strings.TrimSpace(r.Name)
-		r.College = strings.TrimSpace(r.College)
-		r.Major = strings.TrimSpace(r.Major)
+		r.StudentError = ""
+		user, found := lookup.users[r.StudentNumber]
+		r.Name, r.College, r.Major, r.Class = user.Realname, user.College, user.Major, ""
+		if found && user.ClassName != nil {
+			r.Class = *user.ClassName
+		}
+		if !found && r.StudentNumber != "" {
+			r.StudentError = "学号不存在或不是学生账号"
+		}
 		r.ProjectName = strings.TrimSpace(r.ProjectName)
 		r.AwardMonth = strings.TrimSpace(r.AwardMonth)
 		r.AwardName = strings.TrimSpace(r.AwardName)
@@ -731,8 +741,8 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 			fail(teamError)
 			continue
 		}
-		if r.StudentNumber == "" || r.Name == "" || r.College == "" || r.ProjectName == "" || r.AwardMonth == "" || r.AwardName == "" {
-			fail("学号、姓名、学院、项目、获奖时间和等级不能为空")
+		if r.StudentNumber == "" || r.ProjectName == "" || r.AwardMonth == "" || r.AwardName == "" {
+			fail("学号、项目、获奖时间和等级不能为空")
 			continue
 		}
 		if utf8.RuneCountInString(r.ProjectName) > 255 || utf8.RuneCountInString(r.AwardName) > 100 || len(r.StudentNumber) > 50 || utf8.RuneCountInString(r.Remark) > 2000 {
@@ -777,20 +787,11 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 			continue
 		}
 		groups[key] = *r
-		user, found := lookup.users[r.StudentNumber]
 		if !found {
-			fail("学号不存在或不是学生账号")
+			fail(r.StudentError)
 			continue
 		}
-		// 2026-11-26 学号一键填充：放弃姓名/学院/专业匹配校验（细微差异导致导入失败）。
-		// 改为仅依据学号，直接从系统用户表填充班级信息，覆盖导入行的对应字段。
 		r.UserID = user.ID
-		r.Name = user.Realname
-		r.College = user.College
-		r.Major = user.Major
-		if user.ClassName != nil {
-			r.Class = *user.ClassName
-		}
 		ids := lookup.registrations[user.ID]
 		if requireReg && len(ids) == 0 {
 			fail("未找到目标赛事审核通过的报名")

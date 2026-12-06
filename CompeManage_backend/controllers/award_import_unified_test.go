@@ -384,11 +384,15 @@ func TestUnifiedAwardImportMySQL(t *testing.T) {
 	otherCurrent := newComp("另一个当年赛事", year, &ca.ID, "省级", a.ID)
 	t.Run("name-only import targets current year and keeps events independent", func(t *testing.T) {
 		input := []AwardImportRow{row(current, a), row(otherCurrent, a)}
+		input[0].Name, input[0].College, input[0].Major = "", "", ""
 		status, preview := invoke(input, false, "school_admin", a.ID, nil)
 		require.Equal(t, 200, status)
 		require.Equal(t, 2, preview.Ready)
+		require.Equal(t, a.Realname, preview.Rows[0].Name)
+		require.Equal(t, a.College, preview.Rows[0].College)
+		require.Equal(t, a.Major, preview.Rows[0].Major)
 		require.Zero(t, count(&models.Award{}, "1=1"))
-		status, result := invoke(preview.Rows, true, "school_admin", a.ID, nil)
+		status, result := invoke(input, true, "school_admin", a.ID, nil)
 		require.Equal(t, 200, status)
 		require.Equal(t, 2, result.Success)
 		require.EqualValues(t, 2, count(&models.Award{}, "1=1"))
