@@ -193,8 +193,7 @@ database.DB = dialector.Table("table_name").Session(&gorm.Session{})
 
 ## Git 规范
 
-- 分支：`main`（主分支）、`ywx_Develop`（开发分支）
-- Commit Message：简洁描述变更内容
+- 分支、提交标题和 PR 目标见[仓库 GitHub 协作规则](../docs/GitHub协作规则.md)。
 - 敏感文件不提交（.env、静态上传文件）
 
 ---
