@@ -1,0 +1,19 @@
+name: Queue develop integration
+
+on:
+  push:
+    branches: ['develop-*']
+
+permissions:
+  actions: write
+
+jobs:
+  queue:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Queue the trusted workflow on main
+        run: gh workflow run branch-automation.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=integrate
+        env:
+          GH_TOKEN: ${{ github.token }}
