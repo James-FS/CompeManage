@@ -8,13 +8,16 @@ import { saveAs } from 'file-saver'
 import api from '@/api'
 import { post } from '@/utils/request'
 import FileUploadField from '@/components/FileUploadField.vue'
+import RequestIssue from '@/components/RequestIssue.vue'
 import { importFilePolicies } from '@/config/fileUploadPolicies'
+import { readRequestFailure, submissionFeedback } from '@/utils/requestFeedback'
 const route = useRoute()
 const importPolicy = importFilePolicies.awardImport
 const isUnified = computed(() => route.name === 'AwardUnifiedImport')
 const compID = computed(() => route.params.id)
 const previewValidated = ref(false)
-const validationFailed = ref(false)
+const validationIssue = ref(null)
+const importIssue = ref(null)
 let draftVersion = 0
 let detailOpenedVersion = 0
 const onlyErrors = ref(false)
@@ -139,7 +142,7 @@ const pendingDuplicateCount = computed(() => pendingRows.value.filter(row => !ro
 const unifiedImportButtonText = computed(() => {
   if (!tableData.value.length) return fileName.value ? '文件中没有可导入的数据' : '请先上传 Excel 文件'
   if (!pendingRows.value.length) return '本批数据已处理完成'
-  if (!previewValidated.value) return validationFailed.value ? '校验失败，请重试' : '请先匹配赛事并校验'
+  if (!previewValidated.value) return validationIssue.value ? '校验失败，请重试' : '请先匹配赛事并校验'
   if (readyCount.value > 0) return `导入可新增的 ${readyCount.value} 行`
   if (pendingDuplicateCount.value > 0) return `确认跳过 ${pendingDuplicateCount.value} 条重复记录`
   return '暂无可导入数据'
@@ -204,7 +207,8 @@ const locateReportRow = row => {
 }
 const clearRows = () => {
   draftVersion++
-  validationFailed.value = false
+  validationIssue.value = null
+  importIssue.value = null
   closeDetails()
   detailKeys.value = null
   summaryPage.value = 1
@@ -494,7 +498,8 @@ const handleFileChange = async file => {
     }
     if (data.length > 5000) throw new Error('每批最多导入5000行')
     draftVersion++
-    validationFailed.value = false
+    validationIssue.value = null
+    importIssue.value = null
     parsed = true
     tableData.value = identifyRows(data)
     closeDetails()
@@ -515,18 +520,22 @@ const handleFileChange = async file => {
   if (parsed && isUnified.value) await previewImport()
 }
 const unifiedPayload = rows => rows.map(({ _rowKey, sequence, comp_year, comp_code, competition, candidates, ...row }) => row)
+const importTimedOut = (error, status) => error.code === 'ECONNABORTED' || status === 408 || status === 504
 const previewImport = async () => {
   if (loading.value || !pendingRows.value.length) return
   loading.value = true
   const version = draftVersion
-  validationFailed.value = false
+  validationIssue.value = null
   loadingText.value = '正在自动匹配赛事并校验获奖数据…'
   previewValidated.value = false
   try {
     const submitted = pendingRows.value
     const res = await api.previewUnifiedAwards(unifiedPayload(submitted))
     if (version !== draftVersion || !isUnified.value) return
-    if (!Array.isArray(res.data?.rows) || res.data.rows.length !== submitted.length) throw new Error('服务器未返回完整校验结果，请重新校验')
+    if (!Array.isArray(res.data?.rows) || res.data.rows.length !== submitted.length) {
+      validationIssue.value = { text: '服务器未返回完整校验结果，请重试校验。' }
+      return
+    }
     const rows = mergeImportResults(res.data.rows, submitted)
     requireRegistration.value = res.data.require_registration
     importYear.value = res.data.import_year || importYear.value
@@ -534,9 +543,14 @@ const previewImport = async () => {
     previewValidated.value = true
     ElMessage.success(`校验完成，${res.data.ready_count || 0} 行可新增，${res.data.existing_count || 0} 行重复，${res.data.fail_count || 0} 行失败`)
   } catch (error) {
-    if (version === draftVersion && isUnified.value) {
-      validationFailed.value = true
-      ElMessage.error(errorMessage(error))
+    if (version !== draftVersion || !isUnified.value || error.code === 'ERR_CANCELED') return
+    const { status, detail, requestID } = readRequestFailure(error)
+    if (status === 401) {
+      validationIssue.value = { requestID, text: '登录已失效，名单已保留。请重新登录后重试校验。', login: true }
+    } else if (importTimedOut(error, status)) {
+      validationIssue.value = { requestID, text: '校验超时，名单已保留。请重试校验。' }
+    } else {
+      validationIssue.value = { requestID, text: detail || '自动校验失败，请重试。' }
     }
   } finally { loading.value = false }
 }
@@ -557,13 +571,14 @@ const submitImport = async () => {
   }
   loadingText.value = '正在校验并导入，请稍候…'
   loading.value = true
+  importIssue.value = null
   const started = performance.now()
   try {
     const rows = isUnified.value ? unifiedPayload(submitted) : submitted.map(({ _rowKey, sequence, ...row }) => row)
-    const res = isUnified.value ? await api.importUnifiedAwards(rows) : await post(`/api/award/import?comp_id=${compID.value}`, { rows }, { timeout: 120000, warningOnBadRequest: true })
+    const res = isUnified.value ? await api.importUnifiedAwards(rows) : await post(`/api/award/import?comp_id=${compID.value}`, { rows }, { timeout: 120000, handleErrorLocally: true })
     console.info('[award-import] submit completed', { duration_ms: Math.round(performance.now() - started), rows: submitted.length })
     if (!Array.isArray(res.data?.rows) || res.data.rows.length !== submitted.length) {
-      ElMessage.warning('服务器未返回完整的导入状态，请刷新获奖列表核实本次结果')
+      importIssue.value = { text: '服务器未返回完整的导入状态，请先查看获奖列表核实本次结果。', checkStatus: true }
       return
     }
     const resultRows = mergeImportResults(res.data.rows, submitted)
@@ -574,6 +589,12 @@ const submitImport = async () => {
     }
     ElMessage.success(res.message || '导入成功')
   } catch (error) {
+    if (error.code === 'ERR_CANCELED') return
+    const { status, requestID } = readRequestFailure(error)
+    if (importTimedOut(error, status)) {
+      importIssue.value = { requestID, text: '导入请求超时，结果尚未确认。请先查看获奖列表，核实后再决定是否重新导入。', checkStatus: true }
+      return
+    }
     const failedRows = error.response?.data?.data?.rows
     console.info('[award-import] submit failed', { duration_ms: Math.round(performance.now() - started), rows: submitted.length, status: error.response?.status || 'network' })
     if (Array.isArray(failedRows) && failedRows.length === submitted.length) {
@@ -582,6 +603,8 @@ const submitImport = async () => {
       const firstError = resultRows.find(row => row.error)
       if (firstError) showErrorRow(firstError)
       openValidationReport()
+    } else {
+      importIssue.value = submissionFeedback(error, '获奖列表')
     }
   } finally {
     loading.value = false
@@ -627,6 +650,7 @@ watch(() => route.fullPath, () => {
         <span v-if="isUnified">导入年份：{{ importYear }}年</span>
       </div>
     </el-card>
+    <RequestIssue :issue="importIssue" :status-to="{ name: 'AwardList' }" status-label="查看获奖列表" />
     <el-card v-if="isUnified" class="competition-summary-card" shadow="never">
       <div class="preview-header summary-preview-header">
         <div class="summary-header-left">
@@ -636,10 +660,10 @@ watch(() => route.fullPath, () => {
         </div>
         <span class="summary-counts">共 {{ tableData.length }} 条｜可新增 {{ previewValidated ? readyCount : pendingRows.length ? '待校验' : 0 }} 条｜重复 {{ duplicateCount }} 条｜待修正 {{ validationErrorCount }} 条</span>
       </div>
-      <div v-if="loading || validationFailed" class="unified-actions">
-        <span v-if="loading" role="status">{{ loadingText }}</span>
-        <span v-else-if="validationFailed" class="validation-failure" role="status">自动校验失败，请重试。<el-button link type="primary" @click="previewImport">重试校验</el-button></span>
+      <div v-if="loading" class="unified-actions">
+        <span role="status">{{ loadingText }}</span>
       </div>
+      <RequestIssue :issue="validationIssue" retry retry-label="重试校验" @retry="previewImport" />
       <el-table :data="summaryRows" border height="100%" class="competition-summary-table" v-loading="loading" :element-loading-text="loadingText" :header-cell-style="{ textAlign: 'center' }" :cell-style="{ textAlign: 'center' }">
         <template #empty>
           <el-empty

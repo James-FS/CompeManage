@@ -20,6 +20,20 @@ async function respond(route, rows) {
   } } })
 }
 
+test('单赛事导入超时保留待导入行，并提供核实入口', async ({ page }) => {
+  await mockAwardSession(page)
+  await page.route('**/api/award/import?*', route => route.fulfill({ status: 408, json: { code: 408 } }))
+  await page.goto('/#/award/import/1')
+  await page.locator('input[type=file]').setInputFiles(spreadsheet(1))
+  await page.getByRole('button', { name: '提交导入', exact: true }).click()
+
+  const issue = page.locator('.request-issue')
+  await expect(issue).toContainText('导入请求超时，结果尚未确认')
+  await expect(issue.getByRole('link', { name: '查看获奖列表' })).toHaveAttribute('target', '_blank')
+  await expect(page.locator('.preview-table .el-table__body tbody tr').first().locator('input').first()).toHaveValue('000000')
+  await expect(page.locator('.el-message--error')).toHaveCount(0)
+})
+
 test('13行部分导入全部保留并显示状态，导出失败名单，修正后仅重交失败行', async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1100 })
   await mockAwardSession(page)

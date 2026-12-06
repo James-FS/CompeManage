@@ -8,7 +8,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"CompeManage_backend/config"
 	"CompeManage_backend/database"
@@ -170,6 +172,12 @@ func SyncStudents() {
 			continue
 		}
 		sid := *item.StudentID
+		newRealname, err := normalizeDataHallRealname(item.Name)
+		if err != nil {
+			log.Printf("[DataHall] 跳过用户 %s: %v", sid, err)
+			failed++
+			continue
+		}
 
 		var user models.User
 		result := database.DB.Where("username = ?", sid).First(&user)
@@ -185,7 +193,7 @@ func SyncStudents() {
 
 			user = models.User{
 				Username:     sid,
-				Realname:     derefStr(item.Name),
+				Realname:     newRealname,
 				Password:     hashedPwd,
 				College:      derefStr(item.CollegeName),
 				Major:        derefStr(item.MajorName),
@@ -222,7 +230,6 @@ func SyncStudents() {
 			}
 
 			// 比较字段是否有变化，无变化则跳过
-			newRealname := derefStr(item.Name)
 			newCollege := derefStr(item.CollegeName)
 			newMajor := derefStr(item.MajorName)
 			newGrade := derefStr(item.Grade)
@@ -287,6 +294,14 @@ func StartScheduler(interval time.Duration) {
 }
 
 // --- 工具函数 ---
+
+func normalizeDataHallRealname(raw *string) (string, error) {
+	name := strings.TrimSpace(derefStr(raw))
+	if length := utf8.RuneCountInString(name); length > models.UserRealnameMaxLength {
+		return "", fmt.Errorf("姓名有 %d 个字符，超过 %d 字符上限", length, models.UserRealnameMaxLength)
+	}
+	return name, nil
+}
 
 func derefStr(s *string) string {
 	if s == nil {

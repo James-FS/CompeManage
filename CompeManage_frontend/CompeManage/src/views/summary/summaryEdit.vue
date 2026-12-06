@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import api from '@/api';
 import FileUploadField from '@/components/FileUploadField.vue';
+import RequestIssue from '@/components/RequestIssue.vue';
 import { fileAttachmentsToReferences, normalizeFileAttachments } from '@/utils/fileAttachments';
+import { listFeedback } from '@/utils/requestFeedback';
 import { 
   Plus, 
   Delete, 
@@ -13,6 +15,7 @@ import {
 const route = useRoute();
 const router = useRouter();
 const loading = ref(false);
+const loadIssue = ref(null);
 const canEdit = ref(false);
 const formRef = ref(null);
 const fileUploadRef = ref(null);
@@ -63,8 +66,9 @@ const unawardedCount = computed(() => {
 // 初始化加载数据
 const loadData = async () => {
   loading.value = true;
+  loadIssue.value = null;
   try {
-    const res = await api.getSummaryDetail(compId);
+    const res = await api.getSummaryDetail(compId, { handleErrorLocally: true });
     const data = res?.data || {};
     canEdit.value = !!data.capabilities?.can_edit_summary;
     if (!canEdit.value) {
@@ -86,8 +90,7 @@ const loadData = async () => {
     form.summary_content = data.summary_content || '';
     form.attachments = normalizeFileAttachments(data.attachments || []);
   } catch (error) {
-    console.error(error);
-    ElMessage.error('加载总结信息失败');
+    if (error.code !== 'ERR_CANCELED') loadIssue.value = listFeedback(error, '总结信息');
   } finally {
     loading.value = false;
   }
@@ -159,7 +162,8 @@ onMounted(() => {
   <div class="summary-add-container">
 
     <div class="content-wrapper" v-loading="loading">
-      <el-form :disabled="!canEdit" ref="formRef" :model="form" :rules="rules" label-width="120px" label-position="top">
+      <RequestIssue :issue="loadIssue" retry @retry="loadData" />
+      <el-form v-if="!loadIssue" :disabled="!canEdit" ref="formRef" :model="form" :rules="rules" label-width="120px" label-position="top">
         
         <el-card shadow="never" class="section-card">
            <template #header>

@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // ===================== 教职工（staff） =====================
@@ -96,6 +98,33 @@ func TestSyncStaff_CreateAndSkip(t *testing.T) {
 			AddRow(2, "T002", "staff", "李老师", "", nil, nil))
 
 	SyncStaff()
+}
+
+func TestSyncStaff_SkipsOverlongNameAndKeepsValidLongName(t *testing.T) {
+	mock := setupSyncDBMock(t)
+	longName := strings.Repeat("林", 124) + "·𠮷 安"
+	items := fmt.Sprintf(`[
+		{"O_STAFF_BASIC_STAFFID":"T001","O_STAFF_BASIC_NAME":%q},
+		{"O_STAFF_BASIC_STAFFID":"T002","O_STAFF_BASIC_NAME":%q}
+	]`, longName+"林", "　"+longName+" ")
+	server := dataHallServer(t, staffResp(1, 1, 2, items))
+	t.Cleanup(server.Close)
+	withDataHall(t, server.URL)
+
+	mock.ExpectQuery("SELECT .* FROM `roles`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "role_code"}).AddRow(3, "teacher"))
+	mock.ExpectQuery("SELECT .* FROM `users`").WithArgs("T002", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "username", "identity_type", "realname"}).
+			AddRow(2, "T002", "staff", "旧名"))
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `users` SET").
+		WithArgs("", "staff", longName, nil, nil, sqlmock.AnyArg(), 2).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	SyncStaff()
+
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestSyncStaff_NoTeacherRole(t *testing.T) {

@@ -40,7 +40,8 @@ export function submissionFeedback(error, statusLabel) {
 
 export function listFeedback(error, label, hasLastResult = false) {
   const { status, detail, requestID } = readRequestFailure(error)
-  if (status === 401) return { requestID, text: '登录已失效，请重新登录后再加载。', login: true }
+  const lastResult = hasLastResult ? '当前显示上一次查询结果。' : ''
+  if (status === 401) return { requestID, text: `登录已失效，请重新登录后再加载。${lastResult}`, login: true }
   const reason = status === 403 && detail ? detail : '请重新加载。'
-  return { requestID, text: `暂时无法加载${label}。${hasLastResult ? '当前显示上一次查询结果。' : ''}${reason}` }
+  return { requestID, text: `暂时无法加载${label}。${lastResult}${reason}` }
 }

@@ -1,9 +1,11 @@
 package models
 
+const UserRealnameMaxLength = 128
+
 type User struct {
 	BaseModel
 	Username string `gorm:"type:varchar(32);uniqueIndex;not null;comment:用户名" json:"username"`
-	Realname string `gorm:"type:varchar(32);comment:真实姓名" json:"realname"`
+	Realname string `gorm:"type:varchar(128);comment:真实姓名" json:"realname"`
 	Password string `gorm:"type:varchar(255);not null;comment:加密密码" json:"-"`
 	Grade    string `gorm:"type:varchar(16);comment:年级" json:"grade"`
 	College  string `gorm:"type:varchar(255);comment:学院" json:"college"`

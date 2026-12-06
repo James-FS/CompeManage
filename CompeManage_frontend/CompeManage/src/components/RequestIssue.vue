@@ -4,6 +4,7 @@ import { ref, watch } from 'vue'
 const props = defineProps({
   issue: { type: Object, default: null },
   retry: Boolean,
+  retryLabel: { type: String, default: '重新加载' },
   statusTo: { type: [Object, String], default: null },
   statusLabel: { type: String, default: '查看最新状态' },
 })
@@ -29,7 +30,7 @@ async function copyRequestID() {
     <div v-if="issue.login || issue.checkStatus || retry || issue.requestID" class="request-issue__actions">
       <router-link v-if="issue.login" :to="{ name: 'Login' }" target="_blank" rel="noopener">在新标签页重新登录</router-link>
       <router-link v-if="issue.checkStatus && statusTo" :to="statusTo" target="_blank" rel="noopener">{{ statusLabel }}</router-link>
-      <el-button v-if="retry" type="primary" link native-type="button" @click="$emit('retry')">重新加载</el-button>
+      <el-button v-if="retry" type="primary" link native-type="button" @click="$emit('retry')">{{ retryLabel }}</el-button>
       <template v-if="issue.requestID">
         <span>问题编号 <code>{{ issue.requestID }}</code></span>
         <el-button link type="primary" native-type="button" @click="copyRequestID">复制问题编号</el-button>

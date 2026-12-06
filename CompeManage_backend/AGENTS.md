@@ -1,5 +1,7 @@
 # CompeManage 后端
 
+跨端接口、数据写入和访问范围的统一约定见[开发规范](../docs/开发规范.md)。
+
 ## 业务入口
 
 从 `routes/routes.go` 核对请求方法、路由组和权限，再定位处理函数。下表文件位于 `controllers/`。
@@ -20,4 +22,4 @@
 ## 验证
 
 - 在 `CompeManage_backend/` 目录按受影响的包和实际测试名运行。统一导入示例为 `go test ./controllers -run '^TestUnifiedAwardMatching$'`，相关测试集中在 `controllers/award_import_unified_test.go`。
-- 共用中间件、路由和跨包变更按实际影响扩大测试范围。全量检查用 `go test ./...` 和 `go vet ./...`。文档变更核对引用路径和命令。
+- 共用中间件、路由和跨包变更按实际影响覆盖相关包和业务入口。按[项目选测规则](../AGENTS.md#按改动范围选测)决定是否扩大到全量 `go test ./...` 或 `go vet ./...`。文档变更核对引用路径和命令。

@@ -3,12 +3,16 @@ import { ElTable, ElTableColumn, ElPagination, ElInput, ElDatePicker, ElButton, 
 import { Search, Refresh,ArrowLeft } from '@element-plus/icons-vue';
 import { ref, reactive, onMounted } from 'vue'
 import api from '@/api'
+import RequestIssue from '@/components/RequestIssue.vue'
+import { listFeedback } from '@/utils/requestFeedback'
 import { useRouter } from 'vue-router'
 const router = useRouter()
 let currentPage = ref(1)
 let pageSize = ref(10)
 let total = ref(0)
-let loading = ref(false)
+let loading = ref(true)
+const loadIssue = ref(null)
+let listRequest = 0
 const searchForm = reactive({
     keyword: '',
     dateRange: [] // 这是一个数组 [开始日期, 结束日期]
@@ -21,7 +25,9 @@ function formatDateTime(dateTime) {
 }
 
 async function fetchNoticeList() {
+    const request = ++listRequest;
     loading.value = true;
+    loadIssue.value = null;
     try {
         const [startTime, endTime] = searchForm.dateRange || [];
         const params = {
@@ -33,7 +39,8 @@ async function fetchNoticeList() {
             keyword: searchForm.keyword || undefined,
         };
 
-        const res = await api.getNoticeList(params);
+        const res = await api.getNoticeList(params, { handleErrorLocally: true });
+        if (request !== listRequest) return;
         const data = res?.data || {};
         const list = Array.isArray(data.list) ? data.list : [];
 
@@ -46,11 +53,10 @@ async function fetchNoticeList() {
         }));
         total.value = Number(data.total) || 0;
     } catch (error) {
-        noticeList.value = [];
-        total.value = 0;
-        ElMessage.error(error?.message || '获取通知列表失败');
+        if (request !== listRequest || error.code === 'ERR_CANCELED') return;
+        loadIssue.value = listFeedback(error, '通知列表', noticeList.value.length > 0);
     } finally {
-        loading.value = false;
+        if (request === listRequest) loading.value = false;
     }
 }
 
@@ -131,10 +137,11 @@ onMounted(() => {
             <el-button :icon="Refresh" @click="ResetFilter">重置</el-button>
         </div>
       </div>
-      <div class="list-body">
+      <div class="list-body" v-loading="loading">
+        <RequestIssue :issue="loadIssue" retry @retry="fetchNoticeList" />
         <el-table
+          v-if="noticeList.length || (!loading && !loadIssue)"
           :data="noticeList"
-          v-loading="loading"
           :header-cell-style="{ 
               background: '#f8fafc', 
               color: '#64748b', 

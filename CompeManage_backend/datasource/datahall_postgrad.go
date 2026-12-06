@@ -144,6 +144,12 @@ func SyncPostgrad() {
 			continue
 		}
 		sid := *item.StudentID
+		newRealname, err := normalizeDataHallRealname(item.Name)
+		if err != nil {
+			log.Printf("[DataHall-Postgrad] 跳过用户 %s: %v", sid, err)
+			failed++
+			continue
+		}
 
 		var user models.User
 		result := database.DB.Where("username = ?", sid).First(&user)
@@ -158,7 +164,7 @@ func SyncPostgrad() {
 
 			user = models.User{
 				Username:     sid,
-				Realname:     derefStr(item.Name),
+				Realname:     newRealname,
 				Password:     hashedPwd,
 				College:      derefStr(item.CollegeName),
 				Major:        derefStr(item.MajorName),
@@ -191,7 +197,6 @@ func SyncPostgrad() {
 				continue
 			}
 
-			newRealname := derefStr(item.Name)
 			newCollege := derefStr(item.CollegeName)
 			newMajor := derefStr(item.MajorName)
 			newGrade := derefStr(item.EnrollYear)

@@ -1,0 +1,90 @@
+name: Branch automation
+
+on:
+  schedule:
+    - cron: '3,18,33,48 * * * *'
+    # 12:17 and 18:17 Hong Kong time on weekdays.
+    - cron: '17 4,10 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Integrate a module or publish develop
+        required: true
+        default: integrate
+        type: choice
+        options: [integrate, release]
+      branch:
+        description: Optional develop-branch to check again in integrate mode
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-automation
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      statuses: read
+    outputs:
+      candidate: ${{ steps.select.outputs.candidate }}
+      candidate_ref: ${{ steps.select.outputs.candidate_ref }}
+      source: ${{ steps.select.outputs.source }}
+      source_sha: ${{ steps.select.outputs.source_sha }}
+      target: ${{ steps.select.outputs.target }}
+      target_sha: ${{ steps.select.outputs.target_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: select
+        name: Select an exact merge candidate
+        run: bash .github/scripts/branch-automation.sh prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode || (github.event.schedule == '17 4,10 * * 1-5' && 'release' || 'integrate') }}
+          SELECTED_BRANCH: ${{ inputs.branch }}
+
+  verify:
+    needs: prepare
+    if: needs.prepare.outputs.candidate != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      revision: ${{ needs.prepare.outputs.candidate }}
+
+  promote:
+    needs: [prepare, verify]
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Promote the tested commit
+        run: bash .github/scripts/branch-automation.sh promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_RESULT: ${{ needs.verify.result }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          SOURCE: ${{ needs.prepare.outputs.source }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          TARGET: ${{ needs.prepare.outputs.target }}
+          TARGET_SHA: ${{ needs.prepare.outputs.target_sha }}
+      - name: Remove the temporary verification ref
+        if: always()
+        env:
+          CANDIDATE_REF: ${{ needs.prepare.outputs.candidate_ref }}
+        run: |
+          if [[ -n "$CANDIDATE_REF" ]]; then
+            git push origin ":$CANDIDATE_REF"
+          fi

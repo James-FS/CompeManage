@@ -16,7 +16,11 @@ describe('formatTime', () => {
   it('合法时间按模板格式化', () => {
     expect(formatTime('2026-10-01 12:30:00')).toBe('2026-10-01')
     expect(formatTime('2026-10-01 12:30:00', 'YYYY/MM/DD')).toBe('2026/10/01')
-    expect(formatTime('2026-10-01T04:30:00Z', 'YYYY-MM-DD HH:mm')).toBe('2026-10-01 12:30')
+  })
+
+  it('带时区的时间按本地时间显示', () => {
+    const localTime = new Date(2026, 9, 1, 12, 30)
+    expect(formatTime(localTime.toISOString(), 'YYYY-MM-DD HH:mm')).toBe('2026-10-01 12:30')
   })
 
   it('Date 对象直接格式化', () => {
