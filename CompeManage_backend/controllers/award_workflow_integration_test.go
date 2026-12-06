@@ -381,8 +381,15 @@ func TestAwardWorkflowMySQL(t *testing.T) {
 		require.NoError(t, db.First(&latest, supplement.ID).Error)
 		require.Equal(t, "教师更正", latest.Remark)
 		require.Equal(t, teacherProofURL, latest.ProofUrl)
-		require.True(t, canAccessAwardProof(t.Context(), teacherB.ID, &UserAccessScope{UserID: teacherB.ID, RoleCode: "teacher"}, proofRecord))
-		require.True(t, canAccessAwardProof(t.Context(), studentB.ID, &UserAccessScope{UserID: studentB.ID, RoleCode: "student"}, proofRecord))
+		_, _, c := buildGET("/x")
+		c.Set("permission_codes", []string{"award:advisor:list"})
+		require.True(t, canAccessAwardProof(t.Context(), c, teacherB.ID, &UserAccessScope{UserID: teacherB.ID, RoleCode: "teacher"}, proofRecord))
+		collegeAdvisor := &UserAccessScope{UserID: teacherB.ID, RoleCode: "college_admin", ManagedCollegeID: &ca.ID}
+		require.True(t, canAccessAwardProof(t.Context(), c, teacherB.ID, collegeAdvisor, proofRecord))
+		require.False(t, canAccessAwardProof(t.Context(), c, studentB.ID, collegeAdvisor, proofRecord))
+		c.Set("permission_codes", []string{"award:advisor:update"})
+		require.False(t, canAccessAwardProof(t.Context(), c, teacherB.ID, collegeAdvisor, proofRecord))
+		require.True(t, canAccessAwardProof(t.Context(), c, studentB.ID, &UserAccessScope{UserID: studentB.ID, RoleCode: "student"}, proofRecord))
 		teacherBody["remark"] = "团队项目说明"
 		require.NoError(t, db.First(&supplement, supplement.ID).Error)
 		teacherBody["update_time"] = supplement.UpdatedAt

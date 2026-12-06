@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"CompeManage_backend/database"
+	"CompeManage_backend/middleware"
 	"CompeManage_backend/models"
 	"CompeManage_backend/utils"
 	"context"
@@ -13,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/url"
@@ -465,10 +467,10 @@ func canAccessFile(ctx context.Context, c *gin.Context, fileType string, record 
 		}
 		return isExpertForFile(ctx, uid, record.StoragePath)
 	case "award_proof", "award_cert":
-		return canAccessAwardProof(ctx, uid, scope, record)
+		return canAccessAwardProof(ctx, c, uid, scope, record)
 	case "temp":
 		// Legacy temp files may still be linked to summaries or declarations.
-		return canAccessAwardProof(ctx, uid, scope, record) ||
+		return canAccessAwardProof(ctx, c, uid, scope, record) ||
 			canAccessDeclarationFile(ctx, scope, record) ||
 			canAccessSummaryFile(ctx, scope, record)
 	}
@@ -521,19 +523,29 @@ func canAccessSummaryFile(ctx context.Context, scope *UserAccessScope, record mo
 	return false
 }
 
-func canAccessAwardProof(ctx context.Context, uid uint, scope *UserAccessScope, record models.FileRecord) bool {
+func canAccessAwardProof(ctx context.Context, c *gin.Context, uid uint, scope *UserAccessScope, record models.FileRecord) bool {
 	url := buildDownloadURL(record.BizType, record.FileHash, record.OriginalName)
-	q := database.DB.WithContext(ctx).Model(&models.Award{}).
+	db := database.DB.WithContext(ctx)
+	q := db.Model(&models.Award{}).
 		Joins("JOIN comp_directories cd ON cd.id = awards.comp_id AND cd.delete_time IS NULL").
 		Where("(awards.proof_url IN ? OR JSON_CONTAINS(awards.proof_urls, JSON_QUOTE(?)) OR JSON_CONTAINS(awards.proof_urls, JSON_QUOTE(?)))", []string{url, record.StoragePath}, url, record.StoragePath)
+	var access *gorm.DB
 	if scope.IsSchoolAdmin() || scope.IsCollegeAdmin() {
-		q = applyCompetitionScope(q, scope, "cd")
+		access = applyCompetitionScope(db, scope, "cd")
 	} else {
-		advisorRole := scope != nil && (scope.RoleCode == "teacher" || scope.RoleCode == "competition_manager")
-		q = q.Where(`cd.manager_id = ? OR EXISTS (SELECT 1 FROM award_members am WHERE am.award_id = awards.id AND am.student_id = ? AND am.delete_time IS NULL) OR EXISTS (SELECT 1 FROM registers r WHERE r.id = awards.reg_id AND r.leader_id = ? AND r.delete_time IS NULL) OR (? AND EXISTS (SELECT 1 FROM award_advisors aa JOIN users u ON u.username = aa.username AND u.delete_time IS NULL AND u.identity_type = 'staff' WHERE aa.award_id = awards.id AND aa.delete_time IS NULL AND u.id = ?))`, uid, uid, uid, advisorRole, uid)
+		access = db.Where(`cd.manager_id = ? OR EXISTS (SELECT 1 FROM award_members am WHERE am.award_id = awards.id AND am.student_id = ? AND am.delete_time IS NULL) OR EXISTS (SELECT 1 FROM registers r WHERE r.id = awards.reg_id AND r.leader_id = ? AND r.delete_time IS NULL)`, uid, uid, uid)
+	}
+	if scope != nil && canBeAwardAdvisor(scope.RoleCode) {
+		codes, err := middleware.UserPermissionCodes(c)
+		if err != nil {
+			slog.ErrorContext(ctx, "查询指导获奖附件权限失败", "user_id", uid, "error", err)
+		} else if slices.Contains(codes, "award:advisor:list") {
+			advisor := db.Model(&models.User{}).Select("username").Where("id = ? AND identity_type = 'staff'", uid)
+			access = access.Or(advisorAwardRelation, advisor)
+		}
 	}
 	var count int64
-	return q.Count(&count).Error == nil && count > 0
+	return q.Where(access).Count(&count).Error == nil && count > 0
 }
 
 // findCompIDByStoragePath 根据文件物理路径找到关联赛事的 comp_id

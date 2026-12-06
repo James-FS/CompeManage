@@ -52,6 +52,10 @@ func saveStudentAwardAdvisors(tx *gorm.DB, awardID uint, pairs []models.AdvisorI
 }
 
 // The role grants entry; the advisor relation determines which records are accessible.
+func canBeAwardAdvisor(role string) bool {
+	return role == "teacher" || role == "competition_manager" || role == "college_admin"
+}
+
 func requireAwardAdvisorUser(c *gin.Context) (models.User, bool) {
 	id, ok := c.Get("user_id")
 	userID, valid := id.(uint)
@@ -59,10 +63,7 @@ func requireAwardAdvisorUser(c *gin.Context) (models.User, bool) {
 		utils.Unauthorized(c, "请先登录")
 		return models.User{}, false
 	}
-	role := c.GetString("role_code")
-	// 2026-12-01 修改：赛事负责人和院级管理员也是老师（会指导学生比赛），可看指导获奖。
-	// 旧规则排除 college_admin，导致院级管理员看不到"我的指导获奖"。
-	if role != "teacher" && role != "competition_manager" && role != "college_admin" {
+	if !canBeAwardAdvisor(c.GetString("role_code")) {
 		utils.Forbidden(c, "没有指导获奖权限")
 		return models.User{}, false
 	}
@@ -78,8 +79,11 @@ func requireAwardAdvisorUser(c *gin.Context) (models.User, bool) {
 	return user, true
 }
 
+const advisorAwardRelation = `EXISTS (SELECT 1 FROM award_advisors aa WHERE aa.award_id = awards.id AND aa.username = (?) AND aa.delete_time IS NULL)`
+
 func advisorAwardScope(db *gorm.DB, username string) *gorm.DB {
-	return db.Where(`EXISTS (SELECT 1 FROM award_advisors aa WHERE aa.award_id = awards.id AND aa.username = ? AND aa.delete_time IS NULL) AND EXISTS (SELECT 1 FROM comp_directories cd WHERE cd.id = awards.comp_id AND cd.delete_time IS NULL)`, username)
+	return db.Where(advisorAwardRelation, username).
+		Where(`EXISTS (SELECT 1 FROM comp_directories cd WHERE cd.id = awards.comp_id AND cd.delete_time IS NULL)`)
 }
 
 func advisorCanEditAward(a models.Award) bool {
@@ -283,7 +287,7 @@ func (r *advisorAwardEdit) validate() error {
 	if r.ProjectName == "" || len([]rune(r.ProjectName)) > 255 {
 		return errors.New("项目名称不能为空且不能超过255字")
 	}
-	if r.AwardCategory != "国际级" && r.AwardCategory != "国家级" && r.AwardCategory != "省部级" && r.AwardCategory != "省级" && r.AwardCategory != "校级" {
+	if !validStudentAwardCategory(r.AwardCategory) {
 		return errors.New("请选择有效的获奖类别")
 	}
 	awardName, err := normalizeAwardName(r.AwardName)

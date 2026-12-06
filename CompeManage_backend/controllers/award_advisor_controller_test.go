@@ -4,6 +4,7 @@ import (
 	"CompeManage_backend/database"
 	"CompeManage_backend/models"
 	"bytes"
+	"database/sql/driver"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -133,8 +134,46 @@ func TestLegacyAwardCertificateAccessUsesExactAwardRelation(t *testing.T) {
 			mock := setupAwardDBMock(t)
 			record := models.FileRecord{BizType: "award_cert", FileHash: "01234567890123456789012345678901", OriginalName: "certificate.pdf", StoragePath: "/static/temp/certificate.pdf"}
 			url := buildDownloadURL(record.BizType, record.FileHash, record.OriginalName)
-			mock.ExpectQuery("SELECT count.*FROM `awards`.*proof_url IN.*aa.award_id").WithArgs(url, record.StoragePath, url, record.StoragePath, 11, 11, 11, true, 11).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(related))
-			require.Equal(t, related == 1, canAccessAwardProof(t.Context(), 11, &UserAccessScope{UserID: 11, RoleCode: "teacher"}, record))
+			mock.ExpectQuery("SELECT count.*FROM `awards`.*proof_url IN.*aa.award_id").WithArgs(url, record.StoragePath, url, record.StoragePath, 11, 11, 11, 11).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(related))
+			_, _, c := buildGET("/x")
+			c.Set("permission_codes", []string{"award:advisor:list"})
+			require.Equal(t, related == 1, canAccessAwardProof(t.Context(), c, 11, &UserAccessScope{UserID: 11, RoleCode: "teacher"}, record))
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestCollegeAdvisorAwardProofAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		canView    bool
+		matched    int
+		wantAccess bool
+	}{
+		{name: "跨学院指导关系", canView: true, matched: 1, wantAccess: true},
+		{name: "跨学院无指导关系", canView: true},
+		{name: "无指导获奖查看权限"},
+		{name: "本学院赛事", matched: 1, wantAccess: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := setupDBMock(t)
+			_, _, c := buildGET("/x")
+			college := uint(9)
+			scope := &UserAccessScope{RoleCode: "college_admin", ManagedCollegeID: &college}
+			record := models.FileRecord{BizType: "award_cert", FileHash: "01234567890123456789012345678901", OriginalName: "proof.pdf"}
+			url := buildDownloadURL(record.BizType, record.FileHash, record.OriginalName)
+			query := "SELECT count.*FROM `awards`.*proof_url IN.*cd.college_id = \\?"
+			args := []driver.Value{url, record.StoragePath, url, record.StoragePath, college}
+			if tc.canView {
+				c.Set("permission_codes", []string{"award:advisor:list"})
+				query += " OR \\(EXISTS .*aa.award_id.*aa.username = \\(SELECT `username` FROM `users`.*identity_type = 'staff'.*`users`.`delete_time` IS NULL\\)"
+				args = append(args, uint(11))
+			} else {
+				c.Set("permission_codes", []string{"award:advisor:update"})
+				query += " AND `awards`.`delete_time` IS NULL"
+			}
+			mock.ExpectQuery(query).WithArgs(args...).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tc.matched))
+			require.Equal(t, tc.wantAccess, canAccessAwardProof(t.Context(), c, 11, scope, record))
 			require.NoError(t, mock.ExpectationsWereMet())
 		})
 	}

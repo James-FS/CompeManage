@@ -101,8 +101,9 @@ func TestStudentAwardWithdrawalMySQL(t *testing.T) {
 			require.Equal(t, student.ID, *award.SubmittedBy)
 			if !tc.formalReg {
 				require.Equal(t, []string{proofURL, secondURL}, award.ProofAttachments())
-				require.True(t, canAccessAwardProof(t.Context(), teammate.ID, &UserAccessScope{UserID: teammate.ID, RoleCode: "student"}, secondProof))
-				require.False(t, canAccessAwardProof(t.Context(), teacher.ID+100, &UserAccessScope{UserID: teacher.ID + 100, RoleCode: "student"}, secondProof))
+				_, _, c := buildGET("/x")
+				require.True(t, canAccessAwardProof(t.Context(), c, teammate.ID, &UserAccessScope{UserID: teammate.ID, RoleCode: "student"}, secondProof))
+				require.False(t, canAccessAwardProof(t.Context(), c, teacher.ID+100, &UserAccessScope{UserID: teacher.ID + 100, RoleCode: "student"}, secondProof))
 				removed, err := deleteUnlinkedFile(t.Context(), student.ID, secondProof.FileHash, secondProof.BizType)
 				require.NoError(t, err)
 				require.False(t, removed, "secondary proof remains linked")

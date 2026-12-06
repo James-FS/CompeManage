@@ -1,4 +1,5 @@
 <script setup>
+import { awardCategories, awardLevelOptions, storedAwardLevel } from '@/config/awardOptions'
 import { reactive, ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -62,7 +63,6 @@ const form = reactive({
   remark: '',
   advisors: [],
   awardLevel: '',
-  awardLevelOther: '',
   teamName: '',
   get certImage() { return certFiles.value.find(file => file.url)?.url || '' },
   awardDate: '',
@@ -347,8 +347,8 @@ const handleSubmit = async () => {
           award_id: withdrawnAwardId.value || undefined,
           participation_type: form.participationType,
           award_category: form.awardCategory,
-          award_level: form.awardCategory + (form.awardLevel === '其他' ? (form.awardLevelOther.trim() || '其他') : form.awardLevel),
-          award_name: form.awardLevel === '其他' ? (form.awardLevelOther.trim() || '其他') : form.awardLevel,
+          award_level: form.awardCategory + form.awardLevel,
+          award_name: form.awardLevel,
           advisors: form.advisors.map(a => ({ id: a.id, username: a.username, name: a.name.trim(), college: (a.college || '').trim() })),
           remark: form.remark.trim(),
           award_date: form.awardDate,
@@ -432,9 +432,7 @@ onMounted(async () => {
         resubmitVersion.value = data.update_time || null
         form.participationType = data.participation_type || ((data.members || []).length > 1 ? 'team' : 'individual')
         form.awardCategory = data.award_category || (data.award_level || '').match(/国家级|省部级|省级|校级|国际级/)?.[0] || ''
-        const lvMatch = (data.award_level || '').match(/特等奖|一等奖|二等奖|三等奖/)
-        if (lvMatch) form.awardLevel = lvMatch[0]
-        else if (data.award_level) { form.awardLevel = '其他'; form.awardLevelOther = data.award_name || data.award_level }
+        form.awardLevel = storedAwardLevel(data.award_name, data.award_level)
         form.awardDate = data.award_time?.slice(0, 10) || ''
         form.remark = data.remark || ''
         const advisors = typeof data.advisor_info === 'string' ? JSON.parse(data.advisor_info || '[]') : data.advisor_info
@@ -706,14 +704,13 @@ onMounted(async () => {
               <el-form-item prop="awardCategory">
                 <template #label>获奖类别 <el-tooltip :content="categoryNote" placement="top" :show-after="150"><el-icon tabindex="0" :aria-label="categoryNote"><InfoFilled /></el-icon></el-tooltip></template>
                 <el-select v-model="form.awardCategory" placeholder="请选择获奖类别" style="width: 100%">
-                  <el-option v-for="category in ['校级', '省部级', '省级', '国家级', '国际级']" :key="category" :label="category" :value="category" />
+                  <el-option v-for="category in awardCategories" :key="category" :label="category" :value="category" />
                 </el-select>
               </el-form-item>
               <el-form-item prop="awardLevel">
                 <template #label>获奖等级 <el-tooltip :content="levelNote" placement="top" :show-after="150"><el-icon tabindex="0" :aria-label="levelNote"><InfoFilled /></el-icon></el-tooltip></template>
                 <el-select v-model="form.awardLevel" placeholder="请选择获奖等级" style="width: 100%">
-                  <el-option v-for="level in ['特等奖', '一等奖', '二等奖', '三等奖', '金奖', '银奖', '铜奖', '冠军', '亚军', '季军', '其他']" :key="level" :label="level" :value="level" />
-                <el-input v-if="form.awardLevel === '其他'" v-model="form.awardLevelOther" placeholder="请填写具体获奖等级（如：优胜奖）" style="margin-top: 8px" />
+                  <el-option v-for="level in awardLevelOptions" :key="level" :label="level" :value="level" />
                 </el-select>
               </el-form-item>
             </div>
