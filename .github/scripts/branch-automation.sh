@@ -164,4 +164,37 @@ queue_next() {
   done < <(git for-each-ref --format='%(refname)' 'refs/remotes/origin/develop-*')
 }
 
+cleanup_merged() {
+  local branch tip ref merged open_refs
+  local -a leases=() deletions=() removed=()
+  git fetch --prune origin
+  merged=$(git for-each-ref --merged refs/remotes/origin/develop \
+    --format='%(refname:lstrip=3) %(objectname)' 'refs/remotes/origin/develop-*')
+
+  summary '## Merged branch cleanup'
+  if [[ -z "$merged" ]]; then
+    summary '- No merged remote module branches to clean.'
+    return 0
+  fi
+
+  open_refs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+    --jq ".[] | .base.ref, (.head | select(.repo.full_name == \"$GITHUB_REPOSITORY\") | .ref)")
+  while read -r branch tip; do
+    if grep -Fxq -- "$branch" <<< "$open_refs"; then
+      summary "- $branch: preserved because an open pull request uses it."
+      continue
+    fi
+    ref="refs/heads/$branch"
+    leases+=("--force-with-lease=$ref:$tip")
+    deletions+=(":$ref")
+    removed+=("$branch")
+  done <<< "$merged"
+  if [[ "${#deletions[@]}" != 0 ]]; then
+    git push --atomic "${leases[@]}" origin "${deletions[@]}"
+    for branch in "${removed[@]}"; do
+      summary "- $branch: deleted after verifying its tip is in develop."
+    done
+  fi
+}
+
 "$1"

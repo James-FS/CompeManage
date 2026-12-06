@@ -129,3 +129,21 @@ jobs:
           if [[ -n "$CANDIDATE_REF" ]]; then
             git push origin ":$CANDIDATE_REF"
           fi
+
+  cleanup:
+    name: Clean merged module branches
+    needs: [prepare, promote]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && inputs.mode != 'release' && github.event.schedule != '17 4,10 * * 1-5' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Delete verified merged remote branches
+        run: bash .github/scripts/branch-automation.sh cleanup_merged
+        env:
+          GH_TOKEN: ${{ github.token }}
