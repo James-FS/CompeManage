@@ -3,8 +3,35 @@ set -euo pipefail
 
 status_context=branch-automation/develop
 
+summary() {
+  printf '%s\n' "$@" >> "$GITHUB_STEP_SUMMARY"
+}
+
+verified_run() {
+  local sha=$1 ids run checked_by result
+  ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=verified-$sha" \
+    --jq '.artifacts[] | select(.expired == false) | .workflow_run.id')
+  for run in $ids; do
+    checked_by=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+      --jq 'select(.path == ".github/workflows/branch-automation.yml" and .head_branch == "main" and .conclusion == "success") | .head_sha')
+    [[ -n "$checked_by" ]] || continue
+    git cat-file -e "$checked_by^{commit}" || continue
+    git merge-base --is-ancestor "$checked_by" "$GITHUB_SHA" || continue
+    result=0
+    git diff --quiet "$checked_by" "$GITHUB_SHA" -- \
+      .github/workflows/branch-automation.yml .github/workflows/ci.yml .github/scripts/branch-automation.sh || result=$?
+    if [[ "$result" == 0 ]]; then
+      printf '%s\n' "$run"
+      return 0
+    fi
+    if [[ "$result" != 1 ]]; then
+      return "$result"
+    fi
+  done
+}
+
 prepare() {
-  local source target source_sha target_sha candidate tree code candidate_ref previous
+  local source target source_sha target_sha candidate tree code candidate_ref previous verification receipt
   local -a sources
   if [[ "$MODE" == release ]]; then
     sources=(develop)
@@ -19,15 +46,18 @@ prepare() {
         --format='%(refname:lstrip=3)' 'refs/remotes/origin/develop-*')
     fi
   fi
+  summary "## Branch scan for $target"
   target_sha=$(git rev-parse "refs/remotes/origin/$target")
   for source in "${sources[@]}"; do
     source_sha=$(git rev-parse --verify "refs/remotes/origin/$source")
     if git merge-base --is-ancestor "$source_sha" "$target_sha"; then
+      summary "- $source: already integrated"
       continue
     fi
     candidate_ref=
     if [[ "$MODE" == release ]]; then
       if ! git merge-base --is-ancestor "$target_sha" "$source_sha"; then
+        summary "- develop: blocked because main has independent commits"
         echo '::error::main has commits outside develop. Sync main back into develop before release.'
         return 1
       fi
@@ -37,6 +67,7 @@ prepare() {
         previous=$(gh api "repos/$GITHUB_REPOSITORY/commits/$source_sha/status" \
           --jq ".statuses[] | select(.context == \"$status_context\" and .state == \"failure\") | .description")
         if [[ "$previous" == "develop $target_sha" ]]; then
+          summary "- $source: verification previously failed against this develop"
           echo "Skipping previously failed candidate $source against this develop commit."
           continue
         fi
@@ -44,6 +75,7 @@ prepare() {
       code=0
       tree=$(git merge-tree --write-tree "$target_sha" "$source_sha") || code=$?
       if [[ "$code" == 1 ]]; then
+        summary "- $source: merge conflict"
         echo "::warning::Merge conflict in $source. Resolve it against develop and push again."
         continue
       fi
@@ -56,14 +88,38 @@ prepare() {
       candidate_ref="refs/heads/ci-candidate/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       git push origin "$candidate:$candidate_ref"
     fi
+    verification=full
+    if [[ -z "$(git diff --name-only "$target_sha" "$candidate" -- . ':(exclude,glob)**/*.md' ':(exclude,glob)*.md')" ]]; then
+      verification=docs
+    elif [[ "$MODE" == release ]]; then
+      receipt=$(verified_run "$candidate")
+      if [[ -n "$receipt" ]]; then
+        verification=reuse
+        summary "- Reusing [verified run $receipt]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$receipt) for $candidate."
+      fi
+    fi
     {
       printf 'candidate=%s\ncandidate_ref=%s\n' "$candidate" "$candidate_ref"
       printf 'source=%s\nsource_sha=%s\n' "$source" "$source_sha"
       printf 'target=%s\ntarget_sha=%s\n' "$target" "$target_sha"
+      printf 'verification=%s\n' "$verification"
     } >> "$GITHUB_OUTPUT"
+    summary "- $source: selected for $target with $verification verification"
+    local queued after_selected=false
+    for queued in "${sources[@]}"; do
+      if [[ "$queued" == "$source" ]]; then
+        after_selected=true
+        continue
+      fi
+      [[ "$after_selected" == true ]] || continue
+      if ! git merge-base --is-ancestor "refs/remotes/origin/$queued" "$target_sha"; then
+        summary "- $queued: remains pending"
+      fi
+    done
     echo "Selected $source ($source_sha) for $target. Verifying commit $candidate."
     return 0
   done
+  summary "- No eligible changes for $target."
   echo "No eligible changes for $target."
 }
 
@@ -73,7 +129,9 @@ promote() {
       gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SOURCE_SHA" \
         -f state=failure -f "context=$status_context" -f "description=develop $TARGET_SHA" \
         -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+      printf 'continue_queue=true\n' >> "$GITHUB_OUTPUT"
     fi
+    summary "- $SOURCE → $TARGET: verification $CHECK_RESULT. The source branch was preserved."
     echo "::error::Verification of $CANDIDATE ended with $CHECK_RESULT."
     return 1
   fi
@@ -81,11 +139,29 @@ promote() {
   git fetch --prune origin
   if [[ "$(git rev-parse "refs/remotes/origin/$SOURCE")" != "$SOURCE_SHA" ||
         "$(git rev-parse "refs/remotes/origin/$TARGET")" != "$TARGET_SHA" ]]; then
+    summary "- $SOURCE → $TARGET: refs changed during verification. No branch was updated."
     echo "::notice::Branch tips changed during verification. The next run will use the new tips."
     return 0
   fi
   git push origin "$CANDIDATE:refs/heads/$TARGET"
+  printf 'promoted=true\n' >> "$GITHUB_OUTPUT"
+  if [[ "$TARGET" == develop ]]; then
+    printf 'continue_queue=true\n' >> "$GITHUB_OUTPUT"
+  fi
+  summary "- $SOURCE → $TARGET: promoted $CANDIDATE."
   echo "Promoted $CANDIDATE to $TARGET."
+}
+
+queue_next() {
+  local source
+  git fetch --prune origin
+  while IFS= read -r source; do
+    if ! git merge-base --is-ancestor "$source" refs/remotes/origin/develop; then
+      gh workflow run branch-automation.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=integrate
+      summary "- Queued another scan for remaining module branches."
+      return 0
+    fi
+  done < <(git for-each-ref --format='%(refname)' 'refs/remotes/origin/develop-*')
 }
 
 "$1"

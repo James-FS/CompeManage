@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: branch-automation
+  group: branch-automation-${{ inputs.mode || (github.event.schedule == '17 4,10 * * 1-5' && 'release' || 'integrate') }}
   cancel-in-progress: false
 
 jobs:
@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: write
       statuses: read
     outputs:
@@ -39,6 +40,7 @@ jobs:
       source_sha: ${{ steps.select.outputs.source_sha }}
       target: ${{ steps.select.outputs.target }}
       target_sha: ${{ steps.select.outputs.target_sha }}
+      verification: ${{ steps.select.outputs.verification }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,33 +55,72 @@ jobs:
 
   verify:
     needs: prepare
-    if: needs.prepare.outputs.candidate != ''
+    if: needs.prepare.outputs.verification == 'full'
     uses: ./.github/workflows/ci.yml
     with:
       revision: ${{ needs.prepare.outputs.candidate }}
 
+  verify_docs:
+    name: Check changed documentation
+    needs: prepare
+    if: needs.prepare.outputs.verification == 'docs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.candidate }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify local paths and chapter links
+        env:
+          BASE: ${{ needs.prepare.outputs.target_sha }}
+        run: python3 .github/scripts/check-doc-links.py candidate "$BASE"
+
   promote:
-    needs: [prepare, verify]
+    needs: [prepare, verify, verify_docs]
     if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.candidate != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: write
       contents: write
       statuses: write
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Promote the tested commit
+      - id: promote
+        name: Promote the tested commit
         run: bash .github/scripts/branch-automation.sh promote
         env:
           GH_TOKEN: ${{ github.token }}
-          CHECK_RESULT: ${{ needs.verify.result }}
+          CHECK_RESULT: ${{ needs.prepare.outputs.verification == 'reuse' && 'success' || (needs.prepare.outputs.verification == 'docs' && needs.verify_docs.result || needs.verify.result) }}
           CANDIDATE: ${{ needs.prepare.outputs.candidate }}
           SOURCE: ${{ needs.prepare.outputs.source }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           TARGET: ${{ needs.prepare.outputs.target }}
           TARGET_SHA: ${{ needs.prepare.outputs.target_sha }}
+      - name: Record the verified develop commit
+        if: steps.promote.outputs.promoted == 'true' && needs.prepare.outputs.target == 'develop' && needs.prepare.outputs.verification == 'full'
+        env:
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        run: printf '%s\n' "$CANDIDATE" > verified-commit.txt
+      - uses: actions/upload-artifact@v4
+        if: steps.promote.outputs.promoted == 'true' && needs.prepare.outputs.target == 'develop' && needs.prepare.outputs.verification == 'full'
+        with:
+          name: verified-${{ needs.prepare.outputs.candidate }}
+          path: verified-commit.txt
+          retention-days: 2
+      - name: Continue with the next module
+        if: ${{ !cancelled() && steps.promote.outputs.continue_queue == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/branch-automation.sh queue_next
       - name: Remove the temporary verification ref
         if: always()
         env:
