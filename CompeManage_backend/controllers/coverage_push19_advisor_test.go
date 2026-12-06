@@ -28,7 +28,7 @@ func validAdvisorEdit() advisorAwardEdit {
 func TestAdvisorEditValidate_ProjectBlank(t *testing.T) {
 	r := validAdvisorEdit()
 	r.ProjectName = " "
-	assert.ErrorContains(t, r.validate(), "项目名称不能为空且不能超过255字")
+	assert.NoError(t, r.validate())
 }
 
 func TestAdvisorEditValidate_InvalidCategory(t *testing.T) {
@@ -189,31 +189,6 @@ func TestUpdateAdvisorAward_VersionConflict(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "填报已被他人修改")
 }
 
-func TestUpdateAdvisorAward_DuplicateConflict(t *testing.T) {
-	mock := setupRegDBMock(t)
-	defer mock.ExpectationsWereMet()
-
-	expectAdvisorUser(mock)
-	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT \\* FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "status", "reg_id", "proof_url", "update_time", "source"}).
-			AddRow(7, 1, "rejected", 0, validProofURL, advisorTestTime, "supplement"))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	// 同名项目已存在
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	mock.ExpectRollback()
-
-	body := advisorEditBody()
-	body.UpdatedAt = advisorTestTime
-	c, w := advisorTestContext("POST", "teacher", body)
-	UpdateAdvisorAward(c)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "该赛事已存在同名获奖项目")
-}
-
 func TestUpdateAdvisorAward_UpdateError(t *testing.T) {
 	mock := setupRegDBMock(t)
 	defer mock.ExpectationsWereMet()
@@ -225,8 +200,6 @@ func TestUpdateAdvisorAward_UpdateError(t *testing.T) {
 			AddRow(7, 1, "rejected", 0, validProofURL, advisorTestTime, "supplement"))
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnError(fmt.Errorf("db error"))
 	mock.ExpectRollback()
@@ -250,8 +223,6 @@ func TestUpdateAdvisorAward_SuccessWithRegUpdate(t *testing.T) {
 			AddRow(7, 1, "rejected", 5, validProofURL, advisorTestTime, "supplement"))
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO `award_changes`").

@@ -277,6 +277,7 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
           </template>
         </el-table-column>
 
+        <el-table-column prop="track" label="赛道名称" min-width="130" align="center" show-overflow-tooltip />
         <el-table-column label="获奖等级" width="140" align="center">
           <template #default="{ row }">
             <el-tag :style="{

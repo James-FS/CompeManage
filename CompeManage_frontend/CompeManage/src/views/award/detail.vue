@@ -32,6 +32,9 @@ const keyword = ref('')
 const searchKeyword = ref('')
 const categoryFilter = ref('')
 const levelFilter = ref('')
+const trackFilter = ref('')
+const awardTracks = ref([])
+const awardTracksEnabled = ref(false)
 const page = ref(1)
 const pageSize = ref(10)
 const awardTable = ref(null)
@@ -54,6 +57,7 @@ const awardFilters = () => ({
   keyword: searchKeyword.value,
   category: categoryFilter.value,
   level: levelFilter.value,
+  track: trackFilter.value,
 })
 const handleAwardSelectionChange = selection => { selectedAwards.value = selection }
 const isAwardSelectable = row => !!row.can_delete && !deletingAwardID.value
@@ -65,7 +69,7 @@ watch(keyword, (value, _, onCleanup) => {
   const timer = setTimeout(() => { searchKeyword.value = value.trim() }, 250)
   onCleanup(() => clearTimeout(timer))
 })
-watch([searchKeyword, categoryFilter, levelFilter, pageSize], () => {
+watch([searchKeyword, categoryFilter, levelFilter, trackFilter, pageSize], () => {
   page.value = 1
   clearAwardSelection()
 }, { flush: 'sync' })
@@ -172,6 +176,8 @@ const fetchData = async (id = compID.value) => {
     const res = await api.getCompAwards(id, { ...awardFilters(), page: page.value, page_size: pageSize.value })
     if (id !== compID.value || requestID !== awardDataRequest) return
     teams.value = res.data.list || []
+    awardTracks.value = res.data.award_tracks || []
+    awardTracksEnabled.value = res.data.award_tracks_enabled === true
     teamCount.value = Number(res.data.team_count ?? teams.value.length)
     studentCount.value = Number(res.data.student_count ?? 0)
     const lastPage = Math.max(1, Math.ceil(teamCount.value / pageSize.value))
@@ -334,16 +340,16 @@ const exportAwardWorkbook = async (exportTeams, safeCompetitionName) => {
   const { default: ExcelJS } = await import('exceljs')
   const workbook = new ExcelJS.Workbook()
   const sheet = workbook.addWorksheet('获奖名单')
-  const headers = ['序号', '学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', '获奖时间（年/月）', '获奖类别', '获奖等级', '指导老师', '备注']
-  const widths = [7, 15, 12, 23, 21, 38, 15, 13, 13, 24, 14]
+  const headers = ['序号', '学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', '赛道名称', '获奖时间（年/月）', '获奖类别', '获奖等级', '指导老师', '备注']
+  const widths = [7, 15, 12, 23, 21, 38, 18, 15, 13, 13, 24, 14]
   sheet.columns = headers.map((header, i) => ({ header, width: widths[i] }))
   sheet.getColumn(2).numFmt = '@'
-  sheet.getColumn(7).numFmt = '@'
+  sheet.getColumn(8).numFmt = '@'
   let index = 0
   exportTeams.forEach(t => {
     const advisorNameList = (t.advisors || []).map(a => a.name).filter(Boolean)
     const teacherNames = advisorNameList.length ? advisorNameList.join(' ') : advisorNames(t.advisor_info).replace(/、/g, ' ')
-    t.members.forEach(m => sheet.addRow([++index, m.student_id, m.name, m.college, m.major, t.project_name, t.award_month, t.award_category, t.award_name, teacherNames, m.remark]))
+    t.members.forEach(m => sheet.addRow([++index, m.student_id, m.name, m.college, m.major, t.project_name, t.track, t.award_month, t.award_category, t.award_name, teacherNames, m.remark]))
   })
   const cellBorder = {
     top: { style: 'thin', color: { argb: 'FF000000' } },
@@ -373,6 +379,9 @@ watch(() => route.params.id, id => {
   searchKeyword.value = ''
   categoryFilter.value = ''
   levelFilter.value = ''
+  trackFilter.value = ''
+  awardTracks.value = []
+  awardTracksEnabled.value = false
   page.value = 1
   pageSize.value = 10
   memberTeam.value = null
@@ -385,7 +394,7 @@ watch(() => route.params.id, id => {
   upsertCompetitionOption({ id: nextID, comp_name: existingOpt?.comp_name || `赛事 ${nextID}`, ...(existingOpt || {}) })
   fetchCompetitionName(nextID)
 }, { immediate: true })
-watch([compID, page, pageSize, searchKeyword, categoryFilter, levelFilter], () => fetchData(), { immediate: true })
+watch([compID, page, pageSize, searchKeyword, categoryFilter, levelFilter, trackFilter], () => fetchData(), { immediate: true })
 watch(() => route.query.year, () => loadCompetitionOptions(''))
 onMounted(async () => {
   loadCompetitionOptions('')
@@ -444,6 +453,9 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
           <el-option label="铜奖" value="铜奖" />
           <el-option label="季军" value="季军" />
         </el-select>
+        <el-select v-if="awardTracksEnabled && awardTracks.length" v-model="trackFilter" placeholder="赛道名称" clearable style="width: 170px">
+          <el-option v-for="track in awardTracks" :key="track" :label="track" :value="track" />
+        </el-select>
         <el-button type="primary" :icon="Upload" @click="router.push({ name: 'AwardImport', params: { id: compID } })">导入获奖名单</el-button>
         <el-button type="success" :icon="Download" :loading="exporting" @click="handleExport">导出 Excel</el-button>
         <el-button type="warning" plain :icon="Download" :loading="downloadingAllAttachments" :disabled="!!downloadingAwardID" @click="downloadAllAwardAttachments">下载所有附件</el-button>
@@ -452,6 +464,7 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
       <el-table ref="awardTable" v-loading="!dataLoaded" :data="teams" row-key="id" border :header-cell-style="{ textAlign: 'center' }" :cell-style="{ textAlign: 'center' }" style="margin-top: 18px" max-height="calc(100vh - 260px)" @selection-change="handleAwardSelectionChange">
         <el-table-column type="selection" width="46" align="center" reserve-selection :selectable="isAwardSelectable" />
         <el-table-column prop="project_name" label="参赛项目名称" min-width="200" show-overflow-tooltip align="center" />
+        <el-table-column prop="track" label="赛道名称" min-width="130" show-overflow-tooltip align="center" />
         <el-table-column prop="award_category" label="获奖类别" width="100" align="center" />
         <el-table-column prop="award_name" label="获奖等级" width="115" align="center" />
         <el-table-column prop="award_month" label="获奖时间" width="105" align="center" />
@@ -483,6 +496,7 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
         <el-alert title="修改将影响该团队所有获奖成员。不同学院提交的信息不会被删除。" type="info" :closable="false" />
         <el-form label-width="110px" style="margin-top: 18px">
           <el-form-item label="项目名称"><el-input v-model="teamEdit.project_name" maxlength="255" /></el-form-item>
+          <el-form-item label="赛道名称"><el-input v-model="teamEdit.track" maxlength="255" /></el-form-item>
           <el-form-item label="获奖类别"><el-select v-model="teamEdit.award_category"><el-option v-for="c in ['校赛', '省部级', '省级', '国家级', '国际级']" :key="c" :label="c === '校赛' ? '校级' : c" :value="c" /></el-select></el-form-item>
           <el-form-item label="获奖等级"><el-input v-model="teamEdit.award_name" maxlength="100" /></el-form-item>
           <el-form-item label="获奖时间"><el-date-picker v-model="teamEdit.award_month" type="month" format="YYYY-MM" value-format="YYYY-MM" /></el-form-item>

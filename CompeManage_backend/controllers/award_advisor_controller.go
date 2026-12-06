@@ -235,7 +235,7 @@ func GetAdvisorAwards(c *gin.Context) {
 	}
 	list := make([]gin.H, 0, len(awards))
 	for _, a := range awards {
-		list = append(list, gin.H{"id": a.ID, "comp_name": a.Competition.CompName, "project_name": a.ProjectName, "award_level": a.AwardLevel, "award_time": a.AwardTime, "status": a.Status, "source": a.Source, "can_edit": advisorCanEditAward(a)})
+		list = append(list, gin.H{"id": a.ID, "comp_name": a.Competition.CompName, "project_name": a.ProjectName, "track": a.Track, "award_level": a.AwardLevel, "award_time": a.AwardTime, "status": a.Status, "source": a.Source, "can_edit": advisorCanEditAward(a)})
 	}
 	utils.Success(c, gin.H{"list": list, "total": total})
 }
@@ -271,7 +271,7 @@ func GetAdvisorAwardDetail(c *gin.Context) {
 }
 
 type advisorAwardEdit struct {
-	ProjectName   string    `json:"project_name" binding:"required"`
+	ProjectName   string    `json:"project_name"`
 	AwardCategory string    `json:"award_category" binding:"required"`
 	AwardName     string    `json:"award_name" binding:"required"`
 	AwardDate     DateOnly  `json:"award_date"`
@@ -284,8 +284,8 @@ type advisorAwardEdit struct {
 func (r *advisorAwardEdit) validate() error {
 	r.ProjectName = strings.TrimSpace(r.ProjectName)
 	r.ProofURL = strings.TrimSpace(r.ProofURL)
-	if r.ProjectName == "" || len([]rune(r.ProjectName)) > 255 {
-		return errors.New("项目名称不能为空且不能超过255字")
+	if len([]rune(r.ProjectName)) > 255 {
+		return errors.New("项目名称不能超过255字")
 	}
 	if !validStudentAwardCategory(r.AwardCategory) {
 		return errors.New("请选择有效的获奖类别")
@@ -385,16 +385,6 @@ func UpdateAdvisorAward(c *gin.Context) {
 			}
 		}
 		before := awardEditSnapshot(a)
-		key := database.AwardProjectKey(req.ProjectName)
-		var duplicates int64
-		if err := tx.Model(&models.Award{}).Where("comp_id = ? AND id <> ? AND (project_key = ? OR (project_key IS NULL AND BINARY project_name = ?))", a.CompID, a.ID, key, req.ProjectName).Count(&duplicates).Error; err != nil {
-			return err
-		}
-		if duplicates > 0 {
-			responseCode = 400
-			responseMessage = "该赛事已存在同名获奖项目"
-			return errors.New(responseMessage)
-		}
 		a.ProjectName = req.ProjectName
 		a.AwardCategory = req.AwardCategory
 		a.AwardName = req.AwardName
@@ -402,7 +392,7 @@ func UpdateAdvisorAward(c *gin.Context) {
 		a.AwardTime = &req.AwardDate.Time
 		a.Remark = req.Remark
 		a.Status = "draft"
-		updates := map[string]interface{}{"project_name": a.ProjectName, "project_key": key, "award_category": a.AwardCategory, "award_name": a.AwardName, "award_level": a.AwardLevel, "award_time": a.AwardTime, "remark": a.Remark, "status": "draft", "reject_reason": "", "auditor_id": nil, "audit_time": nil}
+		updates := map[string]interface{}{"project_name": a.ProjectName, "project_key": nil, "award_category": a.AwardCategory, "award_name": a.AwardName, "award_level": a.AwardLevel, "award_time": a.AwardTime, "remark": a.Remark, "status": "draft", "reject_reason": "", "auditor_id": nil, "audit_time": nil}
 		updateAwardProofFields(updates, a, proofURLs)
 		a.ProofUrl = proofURLs[0]
 		a.ProofURLs = proofURLs

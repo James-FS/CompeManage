@@ -133,12 +133,12 @@ func newUnifiedAwardTemplate(competitions []AwardImportCompetition) (*excelize.F
 	}
 	notes := append([]string{
 		"统一导入获奖名单填写说明",
-		"1. 只读取第一个工作表“获奖名单”。一行填写一名学生，最多5000行，文件不超过20MB。不同赛事可混排，不要合并数据单元格。",
+		"1. 只读取第一个工作表“获奖名单”。一行填写一项团队获奖，最多5000行，文件不超过20MB。不同赛事可混排，不要合并数据单元格。",
 		fmt.Sprintf("2. 只需填写系统目录中的完整赛事名称，不用填写赛事编号或年份。系统按当前年份（%d年）匹配赛事，与获奖年月分开处理。", year),
 		"学生姓名、所属单位和所在专业由系统按学号填充，可留空。",
 		"3. 当前年份存在多个同名赛事时，请在预览中明确选择目标赛事。不会自动创建赛事或模糊分配。",
 		"4. 可填报赛事目录只列当前年份、当前账号有权填报的赛事，提交时重新校验目录及权限。未匹配、无权限和信息冲突的行不会写入。",
-		"5. 同一学生可导入不同赛事；同一赛事内每名学生只能有一条获奖记录。不同赛事的同名项目互不合并。重复记录跳过，保留首次填报归属。",
+		"5. 同一赛事内可导入同名的不同队伍。若发现成员、时间和奖项相同的已有记录，请在预览确认。",
 		"6. 有效行可导入，失败行可导出修正后重交；数据库写入异常时本次全部写入回滚。若报名要求已开启，每位学生须有目标赛事审核通过的报名。",
 	}, awardTemplateNotes...)
 	_ = f.SetColWidth("填写说明", "A", "H", 15)
@@ -187,7 +187,7 @@ func readUnifiedAwardImport(c *gin.Context) ([]AwardImportRow, error) {
 	if len(rows) == 0 || len(rows) > 5000 {
 		return nil, errors.New("每批请提交1至5000行")
 	}
-	return rows, nil
+	return rows, checkAwardImportRowFormat(rows, !strings.HasPrefix(c.ContentType(), "application/json"))
 }
 
 func parseUnifiedAwardSheet(sheet [][]string) ([]AwardImportRow, error) {
@@ -327,7 +327,7 @@ func validateUnifiedAwardRows(tx *gorm.DB, rows []AwardImportRow, requireReg boo
 		for _, index := range groups[id] {
 			input = append(input, rows[index])
 		}
-		validated, _, err := validateAwardRows(tx, id, input, requireReg)
+		validated, _, err := validateAwardImportBatch(tx, id, input, requireReg)
 		if err != nil {
 			return err
 		}
@@ -372,7 +372,7 @@ func unifiedAwardResult(rows []AwardImportRow, teams int) gin.H {
 			summary.ReadyCount++
 		}
 	}
-	return gin.H{"rows": rows, "competitions": summaries, "student_count": len(rows), "team_count": teams, "ready_count": ready, "success_count": success, "existing_count": existing, "fail_count": failed, "error_count": failed}
+	return gin.H{"rows": rows, "competitions": summaries, "student_count": awardImportStudentCount(rows), "team_count": teams, "ready_count": ready, "success_count": success, "existing_count": existing, "fail_count": failed, "error_count": failed}
 }
 
 func PreviewUnifiedAwardImport(c *gin.Context) { handleUnifiedAwardImport(c, false) }
@@ -446,7 +446,7 @@ func handleUnifiedAwardImport(c *gin.Context, commit bool) {
 			for _, index := range groups[id] {
 				valid = append(valid, rows[index])
 			}
-			_, _, teamCount, err := writeAwardImportRows(tx, scope, id, valid)
+			_, _, teamCount, err := writeAwardImportBatch(tx, scope, id, valid)
 			if err != nil {
 				return err
 			}

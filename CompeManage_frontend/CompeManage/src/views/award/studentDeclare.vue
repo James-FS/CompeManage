@@ -21,7 +21,7 @@ const submissionComplete = ref(false)
 const submitIssue = ref(null)
 const copyFeedback = ref('')
 const resubmitVersion = ref(null)
-const withdrawnAwardId = ref(null)
+const resubmitAwardId = ref(null)
 const certFiles = ref([])
 const certificateUploading = computed(() => certFiles.value.some(file => file.status === 'uploading' || file.status === 'ready'))
 
@@ -64,6 +64,7 @@ const form = reactive({
   advisors: [],
   awardLevel: '',
   teamName: '',
+  track: '',
   get certImage() { return certFiles.value.find(file => file.url)?.url || '' },
   awardDate: '',
   
@@ -81,7 +82,6 @@ const form = reactive({
 // 校验规则
 const rules = {
   compID: [{ required: true, message: '必须锁定一个具体的赛事', trigger: 'change' }],
-  teamName: [{ required: true, whitespace: true, message: '请填写参赛项目名称', trigger: 'blur' }],
   awardCategory: [{ required: true, message: '请选择获奖类别', trigger: 'change' }],
   awardLevel: [{ required: true, message: '请选择获奖等级', trigger: 'change' }],
   certImage: [{ required: true, message: '请至少上传一份证明材料', trigger: 'change' }],
@@ -104,7 +104,7 @@ const fetchCompList = async () => {
 }
 const searchCompetitions = () => { compPage.value = 1; fetchCompList() }
 const openCompSelect = () => {
-  if (withdrawnAwardId.value) return
+  if (resubmitAwardId.value) return
   compDialogVisible.value = true
   fetchCompList()
 }
@@ -344,7 +344,7 @@ const handleSubmit = async () => {
         //  构造符合后端期望的数据结构
         const payload = {
           comp_id: form.compID,
-          award_id: withdrawnAwardId.value || undefined,
+          award_id: resubmitAwardId.value || undefined,
           participation_type: form.participationType,
           award_category: form.awardCategory,
           award_level: form.awardCategory + form.awardLevel,
@@ -353,6 +353,7 @@ const handleSubmit = async () => {
           remark: form.remark.trim(),
           award_date: form.awardDate,
           team_name: form.teamName.trim(),
+          track: form.track.trim(),
           proof_url: proofURLs[0],
           proof_urls: proofURLs,
           update_time: resubmitVersion.value || undefined,
@@ -428,7 +429,7 @@ onMounted(async () => {
     try {
       const data = JSON.parse(saved)
       if (data.comp_id === form.compID) {
-        withdrawnAwardId.value = data.award_id || null
+        resubmitAwardId.value = data.award_id || null
         resubmitVersion.value = data.update_time || null
         form.participationType = data.participation_type || ((data.members || []).length > 1 ? 'team' : 'individual')
         form.awardCategory = data.award_category || (data.award_level || '').match(/国家级|省部级|省级|校级|国际级/)?.[0] || ''
@@ -438,6 +439,7 @@ onMounted(async () => {
         const advisors = typeof data.advisor_info === 'string' ? JSON.parse(data.advisor_info || '[]') : data.advisor_info
         form.advisors = Array.isArray(advisors) ? advisors : []
         form.teamName = data.team_name || ''
+        form.track = data.track || ''
         certFiles.value = normalizeAwardProofAttachments(data.proof_urls, data.proof_url)
 
         const members = data.members || []
@@ -496,7 +498,7 @@ onMounted(async () => {
           <div class="alert-content">
             <div class="alert-title">申报须知</div>
             <div class="alert-desc">
-              请务必确认赛事年份，避免选错届次（如选成去年的比赛）。
+              请确认赛事年份。团队获奖由一名参赛成员填写完整名单和证明，提交后全队成员都能查看。
             </div>
           </div>
         </div>
@@ -508,8 +510,8 @@ onMounted(async () => {
             <div class="section-title">01 赛事锁定</div>
             
             <el-form-item label="搜索并选择赛事 (包含年份)" prop="compID" :error="submitIssue?.field === 'compID' ? submitIssue.message : ''">
-              <el-input v-model="form.compName" readonly :disabled="!!withdrawnAwardId" placeholder="请选择对应年份的赛事" @click="openCompSelect">
-                <template #append><el-button :disabled="!!withdrawnAwardId" @click="openCompSelect">选择赛事</el-button></template>
+              <el-input v-model="form.compName" readonly :disabled="!!resubmitAwardId" placeholder="请选择对应年份的赛事" @click="openCompSelect">
+                <template #append><el-button :disabled="!!resubmitAwardId" @click="openCompSelect">选择赛事</el-button></template>
               </el-input>
               <div class="help-text">
                 <el-icon><InfoFilled /></el-icon> 
@@ -520,8 +522,11 @@ onMounted(async () => {
 
           <div class="form-section">
             <div class="section-title">02 参赛信息</div>
-            <el-form-item label="参赛项目名称" prop="teamName">
-              <el-input v-model="form.teamName" maxlength="255" placeholder="请输入参赛项目名称，同一赛事通过项目名称区分团队" />
+            <el-form-item label="参赛项目名称（选填）">
+              <el-input v-model="form.teamName" maxlength="255" placeholder="请按获奖证明填写项目名称" />
+            </el-form-item>
+            <el-form-item label="赛道名称（选填）">
+              <el-input v-model="form.track" maxlength="255" placeholder="请按获奖证明填写赛道名称" />
             </el-form-item>
             <el-form-item label="参赛类型">
               <el-radio-group v-model="form.participationType">

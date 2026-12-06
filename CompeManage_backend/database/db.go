@@ -133,6 +133,9 @@ func autoMigrate() {
 	if err := BackfillAwardAdvisors(DB); err != nil {
 		log.Fatalf("指导教师关联迁移失败: %v", err)
 	}
+	if err := PrepareAwardTracks(DB); err != nil {
+		log.Fatalf("获奖赛道及旧索引迁移失败: %v", err)
+	}
 }
 
 // GetDB 获取DB实例（方便其他模块调用）

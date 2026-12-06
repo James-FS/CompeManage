@@ -13,7 +13,7 @@ const TEACHERS = Array.from({ length: 15 }, (_, i) => ({
   college: '计算机学院',
 }))
 
-const HEADERS = ['序号', '学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', '获奖时间（年/月）', '获奖类别', '获奖等级', '指导教师工号', '备注']
+const HEADERS = ['序号', '成员学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', '获奖时间（年/月）', '获奖类别', '获奖等级', '指导教师工号', '备注']
 
 function excelBuffer(advisor = '') {
   const wb = XLSX.utils.book_new()
@@ -30,6 +30,10 @@ async function setup(page, opts = {}) {
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const req = route.request(), url = new URL(req.url())
     const p = url.pathname
+    if (p === '/api/award/import/preview') {
+      await route.fulfill({ json: { code: 200, data: { rows: req.postDataJSON().rows } } })
+      return
+    }
     if (p === '/api/award/advisors/lookup') {
       if (opts.lookupFail) {
         await route.fulfill({ json: { code: 500, message: '教师信息服务不可用' } })

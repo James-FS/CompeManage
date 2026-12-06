@@ -293,9 +293,9 @@ func TestCoverageExpansionMySQL(t *testing.T) {
 		// 驳回后重新提交
 		require.NoError(t, db.Model(&sup).Update("status", "rejected").Error)
 		require.NoError(t, db.First(&sup, sup.ID).Error)
+		body["award_id"], body["update_time"] = sup.ID, sup.UpdatedAt
 		w = invoke("POST", "/api/award/student/supplement", "student", nil, st3.ID, body, SubmitStudentAwardSupplement)
-		// 可能因 reg/项目冲突 400 或成功重交——断言非 500
-		require.Contains(t, []int{200, 400}, w.Code, w.Body.String())
+		require.Equal(t, 200, w.Code, w.Body.String())
 
 		// 重复队员
 		bodyBad := map[string]interface{}{

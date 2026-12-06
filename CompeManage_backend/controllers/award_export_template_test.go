@@ -39,7 +39,7 @@ func TestAwardExportProjectParticipationMySQL(t *testing.T) {
 		SubmitStartTime: start, SubmitEndTime: end, ReviewStartTime: start, ReviewEndTime: end,
 	}).Error)
 	awards := []models.Award{
-		{CompID: configured.ID, ProjectName: "个人获奖", ParticipationType: "individual"},
+		{CompID: configured.ID, ProjectName: "个人获奖", Track: "创新赛道", ParticipationType: "individual"},
 		{CompID: unconfigured.ID, ProjectName: "团队获奖", ParticipationType: "team"},
 		{CompID: configured.ID, ProjectName: "旧获奖记录"},
 	}
@@ -54,6 +54,26 @@ func TestAwardExportProjectParticipationMySQL(t *testing.T) {
 		labels[row[3].(string)] = row[11].(string)
 	}
 	require.Equal(t, map[string]string{"个人获奖": "个人", "团队获奖": "团体", "旧获奖记录": "团体"}, labels)
+	f, err := buildAwardExportWorkbook("projects", "2026", "", rows)
+	require.NoError(t, err)
+	defer f.Close()
+	require.Equal(t, []string{"获奖项目", "赛道明细"}, f.GetSheetList())
+	require.Equal(t, "个人获奖", exportCell(t, f, "赛道明细", "E2"))
+	require.Equal(t, "创新赛道", exportCell(t, f, "赛道明细", "G2"))
+}
+
+func TestAwardExportTracksKeepOfficialLayout(t *testing.T) {
+	rows := map[int][][]interface{}{2026: {{1, "学院", "00123", "张三", "学院", "软件工程", "赛事", "项目", "2026-10", "省级", "一等奖", "备注", awardExportTrack{AwardID: 17, Name: "创新赛道"}}}}
+	f, err := buildAwardExportWorkbook("students", "2026", "", rows)
+	require.NoError(t, err)
+	defer f.Close()
+	require.Equal(t, []string{"获奖学生", "赛道明细"}, f.GetSheetList())
+	require.Equal(t, "项目", exportCell(t, f, "获奖学生", "H3"))
+	require.Equal(t, "备注", exportCell(t, f, "获奖学生", "L3"))
+	require.Empty(t, exportCell(t, f, "获奖学生", "M3"))
+	require.Equal(t, "17", exportCell(t, f, "赛道明细", "B2"))
+	require.Equal(t, "张三（00123）", exportCell(t, f, "赛道明细", "F2"))
+	require.Equal(t, "创新赛道", exportCell(t, f, "赛道明细", "G2"))
 }
 
 func TestAwardExportTemplatesExpandAndPreserveNotes(t *testing.T) {

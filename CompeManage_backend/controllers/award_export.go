@@ -284,7 +284,7 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, year str
 		return nil, err
 	}
 	q := database.DB.WithContext(ctx).Table("awards").
-		Select(`awards.id, awards.project_name, awards.award_level, awards.award_category, awards.award_name,
+		Select(`awards.id, awards.project_name, awards.track, awards.award_level, awards.award_category, awards.award_name,
 			awards.award_time, awards.advisor_info, r.advisor_info AS reg_advisor_info, cd.comp_name, cd.organizer,
 			cd.year AS competition_year, CASE awards.participation_type
 				WHEN 'team' THEN 2 WHEN 'individual' THEN 1 ELSE cdp.participant_type
@@ -309,13 +309,13 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, year str
 	// 	q = q.Where("EXISTS (SELECT 1 FROM award_members am WHERE am.award_id = awards.id AND am.delete_time IS NULL AND am.college = ?)", scope.College)
 	// }
 	var projects []struct {
-		ID                                                uint
-		ProjectName, AwardLevel, AwardCategory, AwardName string
-		AwardTime                                         *time.Time
-		CompName, Organizer, CompCollege                  string
-		AdvisorInfo, RegAdvisorInfo                       string
-		CompetitionYear                                   int
-		ParticipantType                                   *int8
+		ID                                                       uint
+		ProjectName, Track, AwardLevel, AwardCategory, AwardName string
+		AwardTime                                                *time.Time
+		CompName, Organizer, CompCollege                         string
+		AdvisorInfo, RegAdvisorInfo                              string
+		CompetitionYear                                          int
+		ParticipantType                                          *int8
 	}
 	if err := q.Find(&projects).Error; err != nil {
 		return nil, err
@@ -380,7 +380,7 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, year str
 				}
 			}
 		}
-		rows[p.CompetitionYear] = append(rows[p.CompetitionYear], []interface{}{len(rows[p.CompetitionYear]) + 1, reportCollege, p.CompName, p.ProjectName, p.Organizer, category + awardExportGrade(p.AwardName, p.AwardLevel), names, colleges, advNames, advColleges, month, awardParticipantLabel(p.ParticipantType)})
+		rows[p.CompetitionYear] = append(rows[p.CompetitionYear], []interface{}{len(rows[p.CompetitionYear]) + 1, reportCollege, p.CompName, p.ProjectName, p.Organizer, category + awardExportGrade(p.AwardName, p.AwardLevel), names, colleges, advNames, advColleges, month, awardParticipantLabel(p.ParticipantType), awardExportTrack{AwardID: p.ID, Name: p.Track}})
 	}
 	return rows, nil
 }
@@ -393,7 +393,7 @@ func buildAwardStudentRows(ctx context.Context, scope *UserAccessScope, year str
 		return nil, err
 	}
 	q := database.DB.WithContext(ctx).Table("award_members am").
-		Select("am.student_number, am.name, am.college, am.major, am.remark, a.project_name, a.award_level, a.award_category, a.award_name, a.award_time, cd.comp_name, cd.year AS competition_year, sc.name AS submitted_college_name, comp_manager.college AS comp_college").
+		Select("am.student_number, am.name, am.college, am.major, am.remark, a.id AS award_id, a.project_name, a.track, a.award_level, a.award_category, a.award_name, a.award_time, cd.comp_name, cd.year AS competition_year, sc.name AS submitted_college_name, comp_manager.college AS comp_college").
 		Joins("JOIN awards a ON a.id = am.award_id AND a.delete_time IS NULL").
 		Joins("JOIN comp_directories cd ON cd.id = a.comp_id AND cd.delete_time IS NULL").
 		Joins("LEFT JOIN colleges sc ON sc.id = am.submitted_college_id").
@@ -414,6 +414,8 @@ func buildAwardStudentRows(ctx context.Context, scope *UserAccessScope, year str
 	// 	q = q.Where("am.college = ?", scope.College)
 	// }
 	var list []struct {
+		AwardID                                                                                        uint
+		Track                                                                                          string
 		StudentNumber, Name, College, Major, Remark, ProjectName, AwardLevel, AwardCategory, AwardName string
 		AwardTime                                                                                      *time.Time
 		CompName                                                                                       string
@@ -440,7 +442,7 @@ func buildAwardStudentRows(ctx context.Context, scope *UserAccessScope, year str
 		} else if reportCollege == "" {
 			reportCollege = strings.TrimSpace(s.CompCollege)
 		}
-		rows[s.CompetitionYear] = append(rows[s.CompetitionYear], []interface{}{len(rows[s.CompetitionYear]) + 1, reportCollege, s.StudentNumber, s.Name, studentCollege, s.Major, s.CompName, s.ProjectName, month, category, awardExportGrade(s.AwardName, s.AwardLevel), s.Remark})
+		rows[s.CompetitionYear] = append(rows[s.CompetitionYear], []interface{}{len(rows[s.CompetitionYear]) + 1, reportCollege, s.StudentNumber, s.Name, studentCollege, s.Major, s.CompName, s.ProjectName, month, category, awardExportGrade(s.AwardName, s.AwardLevel), s.Remark, awardExportTrack{AwardID: s.AwardID, Name: s.Track}})
 	}
 	return rows, nil
 }

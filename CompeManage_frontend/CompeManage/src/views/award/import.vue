@@ -84,6 +84,8 @@ const filteredRows = computed(() => tableData.value.filter(row =>
 const pageRows = computed(() => filteredRows.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value))
 let nextRowKey = 0
 const studentProfileFields = ['name', 'college', 'major']
+const teamMemberCount = rows => rows.reduce((total, row) => total + row.member_student_ids.split(/[,，、]/).filter(value => value.trim()).length, 0)
+const newImportRowKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
 const identifyRows = rows => rows.map(row => ({ ...row, _rowKey: ++nextRowKey }))
 const pendingRows = computed(() => tableData.value.filter(row => !['imported', 'existing'].includes(row.import_status)))
 const markRowChanged = (row, key) => {
@@ -92,7 +94,11 @@ const markRowChanged = (row, key) => {
   row.error = ''
   row.existing = false
   row.duplicate = false
+  if (row.import_status === 'imported' || row.import_status === 'existing') row.import_row_key = newImportRowKey()
   row.import_status = ''
+  row.duplicate_decision = ''
+  row.duplicate_award_ids = []
+  row.possible_duplicates = []
   if (isUnified.value && key === 'comp_name') {
     delete row.comp_id
     delete row.competition
@@ -102,21 +108,21 @@ const markRowChanged = (row, key) => {
 }
 const changeStudentNumber = row => {
   markRowChanged(row)
-  for (const field of studentProfileFields) row[field] = ''
+  row.team_members = []
   row.student_error = ''
 }
 const previewStudent = async row => {
-  const studentID = row.student_id.trim()
+  const studentID = row.member_student_ids.trim()
   const { comp_id, comp_name } = row
   if (!studentID || (isUnified.value && !comp_name)) return
-  const isCurrentRow = () => tableData.value.includes(row) && row.student_id.trim() === studentID
+  const isCurrentRow = () => tableData.value.includes(row) && row.member_student_ids.trim() === studentID
     && row.comp_id === comp_id && row.comp_name === comp_name
   try {
-    const input = [{ student_id: studentID, comp_id, comp_name }]
+    const input = [{ member_student_ids: studentID, comp_id, comp_name }]
     const res = isUnified.value ? await api.previewUnifiedAwards(input) : await api.previewAwardImport(compID.value, input)
     if (!isCurrentRow()) return
     const [student] = res.data.rows
-    for (const field of studentProfileFields) row[field] = student[field]
+    row.team_members = student.team_members || []
     row.student_error = student.student_error || (isUnified.value && student.match_status !== 'matched' ? student.error : '')
   } catch (error) {
     if (isCurrentRow() && error.code !== 'ERR_CANCELED') row.student_error = errorMessage(error)
@@ -243,11 +249,12 @@ const clearRows = () => {
   onlyErrors.value = false
 }
 const baseColumns = [
-  { key: 'student_id', label: '学号', width: 160 },
+  { key: 'member_student_ids', label: '成员学号', width: 220 },
   { key: 'name', label: '学生姓名', width: 120, optional: true },
   { key: 'college', label: '所属单位', width: 220, optional: true },
   { key: 'major', label: '所在专业', width: 200, optional: true },
-  { key: 'project_name', label: '参赛项目名称', width: 260 },
+  { key: 'project_name', label: '参赛项目名称', width: 230, optional: true },
+  { key: 'track', label: '赛道名称', width: 160, optional: true },
   { key: 'award_month', label: '获奖时间', excelHeader: '获奖时间（年/月）', width: 140 },
   { key: 'award_category', label: '获奖类别', width: 130 },
   { key: 'award_name', label: '获奖等级', width: 140 },
@@ -374,7 +381,7 @@ const exportValidationReport = async () => {
   }
   const exportColumns = [
     { key: 'sequence', label: '序号', width: 7 },
-    ...columns.value.filter(column => column.key !== 'remark').map(column => ({ ...column, label: column.excelHeader || column.label, width: Math.round(column.width / 7) })),
+    ...columns.value.filter(column => column.key !== 'remark' && !studentProfileFields.includes(column.key)).map(column => ({ ...column, label: column.excelHeader || column.label, width: Math.round(column.width / 7) })),
     { key: 'advisor_usernames', label: '指导教师工号', width: 24 },
     { key: 'remark', label: '备注', width: 14 },
     { key: 'error', label: '校验失败原因', width: 48 },
@@ -384,7 +391,7 @@ const exportValidationReport = async () => {
   const sheet = workbook.addWorksheet('校验失败名单')
   sheet.columns = exportColumns.map(column => ({ header: column.label, width: column.width }))
   exportColumns.forEach((column, index) => {
-    if (['student_id', 'award_month', 'advisor_usernames'].includes(column.key)) sheet.getColumn(index + 1).numFmt = '@'
+    if (['member_student_ids', 'award_month', 'advisor_usernames'].includes(column.key)) sheet.getColumn(index + 1).numFmt = '@'
   })
   failedRows.forEach(row => sheet.addRow(exportColumns.map(column => row[column.key] || '')))
   const cellBorder = {
@@ -427,7 +434,7 @@ const addRow = () => {
   draftVersion++
   previewValidated.value = false
   onlyErrors.value = false
-  tableData.value.push({ ...Object.fromEntries(columns.value.map(c => [c.key, ''])), advisor_usernames: '', advisor_colleges: '', _rowKey: ++nextRowKey })
+  tableData.value.push({ ...Object.fromEntries(columns.value.map(c => [c.key, ''])), advisor_usernames: '', advisor_colleges: '', import_row_key: newImportRowKey(), _rowKey: ++nextRowKey })
   if (isUnified.value && detailKeys.value) {
     const row = tableData.value.at(-1)
     row.comp_name = detailName.value
@@ -497,7 +504,7 @@ const handleFileChange = async file => {
       if (String(row[0] || '').trim() === '示例') continue
       const item = Object.fromEntries(columns.value.map(c => [c.key, String(row[columnIndexes[c.key]] || '').trim()]))
       const cellAt = index => index < 0 ? undefined : firstSheet[XLSX.utils.encode_cell({ r: usedRange.s.r + i, c: usedRange.s.c + index })]
-      item.student_id = excelIdentifier(cellAt(columnIndexes.student_id), item.student_id)
+      item.member_student_ids = excelIdentifier(cellAt(columnIndexes.member_student_ids), item.member_student_ids)
       item.award_month = excelAwardDate(cellAt(columnIndexes.award_month), item.award_month, date1904)
       item.advisor_usernames = excelIdentifier(cellAt(advisorIndex), String(row[advisorIndex] || '').trim())
       item.advisor_colleges = String(row[advisorCollegeIndex] || '').trim()
@@ -509,7 +516,7 @@ const handleFileChange = async file => {
         else item.error = `获奖等级“${item.award_name}”无法识别，请选择特等奖、一等奖、二等奖、三等奖、金银铜奖或冠亚季军`
       }
       if (!Object.values(item).some(Boolean)) continue
-      for (const field of studentProfileFields) item[field] = ''
+      item.import_row_key = newImportRowKey()
       item.row_number = i + 1
       data.push(item)
     }
@@ -531,12 +538,16 @@ const handleFileChange = async file => {
     else validationReport.value = []
     console.info('[award-import] file parsed', { duration_ms: Math.round(performance.now() - started), read_ms: Math.round(readDuration), parse_ms: Math.round(performance.now() - parseStarted), rows: data.length })
     void loadAdvisorNameCache(tableData.value)
-    ElMessage.success(`已读取 ${data.length} 名学生数据`)
+    ElMessage.success(`已读取 ${data.length} 条获奖记录`)
   } catch (error) { ElMessage.error(errorMessage(error)) }
   finally { loading.value = false }
   if (parsed) await previewImport()
 }
-const unifiedPayload = rows => rows.map(({ _rowKey, sequence, comp_year, comp_code, competition, candidates, ...row }) => row)
+const importPayload = rows => rows.map(({ _rowKey, sequence, comp_year, comp_code, competition, candidates, team_members, possible_duplicates, ...row }) => row)
+const confirmDuplicate = row => {
+  row.duplicate_award_ids = row.possible_duplicates.map(award => award.id)
+  void previewImport()
+}
 const importTimedOut = (error, status) => error.code === 'ECONNABORTED' || status === 408 || status === 504
 const previewImport = async () => {
   if (loading.value || !pendingRows.value.length) return
@@ -548,7 +559,7 @@ const previewImport = async () => {
   previewValidated.value = false
   try {
     const submitted = pendingRows.value
-    const res = unified ? await api.previewUnifiedAwards(unifiedPayload(submitted)) : await api.previewAwardImport(compID.value, submitted)
+    const res = unified ? await api.previewUnifiedAwards(importPayload(submitted)) : await api.previewAwardImport(compID.value, importPayload(submitted))
     if (version !== draftVersion) return
     if (!Array.isArray(res.data?.rows) || res.data.rows.length !== submitted.length) {
       validationIssue.value = { text: '服务器未返回完整校验结果，请重试校验。' }
@@ -596,7 +607,7 @@ const submitImport = async () => {
   importIssue.value = null
   const started = performance.now()
   try {
-    const rows = isUnified.value ? unifiedPayload(submitted) : submitted.map(({ _rowKey, sequence, ...row }) => row)
+    const rows = importPayload(submitted)
     const res = isUnified.value ? await api.importUnifiedAwards(rows) : await post(`/api/award/import?comp_id=${compID.value}`, { rows }, { timeout: 120000, handleErrorLocally: true })
     console.info('[award-import] submit completed', { duration_ms: Math.round(performance.now() - started), rows: submitted.length })
     if (!Array.isArray(res.data?.rows) || res.data.rows.length !== submitted.length) {
@@ -722,14 +733,14 @@ watch(() => route.fullPath, () => {
     <el-card class="preview-card" shadow="never">
       <template #header>
         <div class="preview-header">
-          <span>{{ isUnified ? `导入数据预览（${filteredRows.length} 条）` : `导入数据预览（${tableData.length} 名学生）` }}</span>
+          <span>导入数据预览（{{ filteredRows.length }} 条获奖，{{ teamMemberCount(filteredRows) }} 人次）</span>
           <div class="preview-header-actions">
             <el-button v-if="!isUnified && reportErrors.length" type="danger" plain :disabled="loading" @click="openValidationReport">查看校验结果</el-button>
             <el-button :icon="Plus" :disabled="loading" @click="addRow">新增一条</el-button>
           </div>
         </div>
       </template>
-      <el-alert title="获奖类别支持校级（也可填校赛）、省级、省部级、国家级和国际级，国际级统一保存为国家级。同一赛事内项目名称相同视为同一团队，获奖类别、等级和时间必须一致。" type="info" :closable="false" />
+      <el-alert title="一行填写一项团队获奖。成员学号用逗号或顿号分隔，项目名称和赛道名称可留空。" type="info" :closable="false" />
       <div v-if="isUnified" class="preview-controls">
         <el-checkbox v-model="onlyErrors" :disabled="loading" @change="currentPage = 1">只看失败行</el-checkbox>
         <el-button :disabled="loading || !filteredRows.some(row => row.error)" @click="exportValidationReport">导出失败名单（{{ filteredRows.filter(row => row.error).length }} 条）</el-button>
@@ -751,11 +762,13 @@ watch(() => route.fullPath, () => {
         <el-table-column align="center" header-align="center" type="index" :index="index => isUnified ? (pageRows[index]?.row_number || tableData.indexOf(pageRows[index]) + 1) : (currentPage - 1) * pageSize + index + 1" :label="isUnified ? 'Excel行号' : '序号'" :width="isUnified ? 95 : 65" fixed />
         <el-table-column align="center" header-align="center" v-for="column in columns.filter(column => column.key !== 'remark')" :key="column.key" :label="column.label" :min-width="column.width">
           <template #default="{ row }">
-            <template v-if="column.key === 'student_id'">
-              <el-input v-model="row.student_id" :disabled="loading" @input="changeStudentNumber(row)" @change="previewStudent(row)" @keydown.enter="$event.target.blur()" />
+            <template v-if="column.key === 'member_student_ids'">
+              <el-input v-model="row.member_student_ids" :disabled="loading" @input="changeStudentNumber(row)" @change="previewStudent(row)" @keydown.enter="$event.target.blur()" />
               <span v-if="row.student_error" role="status">{{ row.student_error }}</span>
             </template>
-            <span v-else-if="studentProfileFields.includes(column.key)">{{ row[column.key] }}</span>
+            <template v-else-if="studentProfileFields.includes(column.key)">
+              <div v-for="member in row.team_members" :key="member.student_id">{{ member[column.key] }}</div>
+            </template>
             <el-select v-else-if="column.key === 'award_category'" v-model="row[column.key]" :disabled="loading" @change="markRowChanged(row)">
               <el-option v-for="category in categories" :key="category" :label="category" :value="category" />
             </el-select>
@@ -803,7 +816,21 @@ watch(() => route.fullPath, () => {
         <el-table-column align="center" header-align="center" label="导入状态" width="140">
           <template #default="{ row }"><el-tag :type="importState(row).type">{{ importState(row).label }}</el-tag></template>
         </el-table-column>
-        <el-table-column v-if="isUnified" prop="error" label="未导入原因" min-width="280" />
+        <el-table-column label="校验结果" min-width="260">
+          <template #default="{ row }">
+            <div>{{ row.error }}</div>
+            <template v-if="row.possible_duplicates?.length">
+              <div v-for="award in row.possible_duplicates" :key="award.id">
+                #{{ award.id }} {{ award.project_name || '未填项目名' }} · {{ award.track || '未填赛道' }} · {{ award.status === 'draft' ? '待审核' : '已通过' }}
+              </div>
+              <el-select v-model="row.duplicate_decision" placeholder="请选择处理方式" :disabled="loading" @change="confirmDuplicate(row)">
+                <el-option label="保留已有记录" value="keep" />
+                <el-option label="新增获奖记录" value="new" />
+              </el-select>
+            </template>
+            <el-button v-else-if="row.error === '相似获奖记录已变化，请重新核对后提交'" link type="primary" :disabled="loading" @click="previewImport">重新校验</el-button>
+          </template>
+        </el-table-column>
         <el-table-column align="center" header-align="center" prop="remark" label="备注" :min-width="140">
           <template #default="{ row }">
             <el-input v-model="row.remark" :disabled="loading" @input="markRowChanged(row)" />
@@ -838,9 +865,7 @@ watch(() => route.fullPath, () => {
         <el-table-column align="center" header-align="center" prop="sequence" label="序号" width="75" />
         <el-table-column v-if="isUnified" prop="row_number" label="Excel行号" width="100" />
         <el-table-column v-if="isUnified" prop="comp_name" label="赛事名称" min-width="200" />
-        <el-table-column align="center" header-align="center" prop="student_id" label="学号" width="150" />
-        <el-table-column align="center" header-align="center" prop="name" label="学生姓名" width="110" />
-        <el-table-column align="center" header-align="center" prop="college" label="所属单位" min-width="160" />
+        <el-table-column align="center" header-align="center" prop="member_student_ids" label="成员学号" width="200" />
         <el-table-column align="center" header-align="center" prop="project_name" label="参赛项目名称" min-width="180" />
         <el-table-column align="center" header-align="center" prop="error" label="未导入原因" min-width="300" />
         <el-table-column align="center" header-align="center" label="操作" width="110" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="locateReportRow(row)">定位修改</el-button></template></el-table-column>
