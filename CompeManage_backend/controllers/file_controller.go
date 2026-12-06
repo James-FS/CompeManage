@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,8 +27,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-const maxFileSize = 30 << 20
 
 const maxBusinessAttachments = 5
 const maxWorkAttachments = 10
@@ -79,14 +79,6 @@ var uploadDirs = map[string]string{
 	"temp":               "static/temp", // Legacy temporary uploads; new forms should use a business type.
 }
 
-func extensionSet(exts ...string) map[string]bool {
-	allowed := make(map[string]bool, len(exts))
-	for _, ext := range exts {
-		allowed[ext] = true
-	}
-	return allowed
-}
-
 var knownMimeTypes = map[string]string{
 	".jpg":  "image/jpeg",
 	".jpeg": "image/jpeg",
@@ -113,26 +105,30 @@ func mimeTypeForExtension(ext string) string {
 	return "application/octet-stream"
 }
 
-var allUploadExts = extensionSet(
-	".jpg", ".jpeg", ".png", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip", ".rar", ".ppt", ".pptx",
-)
+//go:embed upload_policy.json
+var uploadPolicyJSON []byte
 
-var officeDocumentExts = extensionSet(".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv")
-var registrationAttachmentExts = extensionSet(".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip")
-var awardProofExts = extensionSet(".jpg", ".jpeg", ".png", ".pdf", ".doc", ".docx")
-
-// uploadAllowedExts mirrors the file picker policies while keeping the server authoritative.
-var uploadAllowedExts = map[string]map[string]bool{
-	"notice":             allUploadExts,
-	"notice_attachment":  allUploadExts,
-	"reg_attachment":     registrationAttachmentExts,
-	"competition_work":   allUploadExts,
-	"award_proof":        awardProofExts,
-	"award_cert":         awardProofExts,
-	"declare_attachment": officeDocumentExts,
-	"summary_attachment": extensionSet(".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip", ".rar"),
-	"temp":               allUploadExts,
+type attachmentUploadPolicy struct {
+	MaxSizeMb       int64               `json:"maxSizeMb"`
+	ExtensionGroups map[string][]string `json:"extensionGroups"`
+	BusinessTypes   map[string]string   `json:"businessTypes"`
 }
+
+var uploadPolicy = func() attachmentUploadPolicy {
+	var policy attachmentUploadPolicy
+	if err := json.Unmarshal(uploadPolicyJSON, &policy); err != nil {
+		panic(fmt.Errorf("读取附件上传规则: %w", err))
+	}
+	for bizType := range uploadDirs {
+		if len(policy.ExtensionGroups[policy.BusinessTypes[bizType]]) == 0 {
+			panic(fmt.Sprintf("缺少附件格式规则: %s", bizType))
+		}
+	}
+	if policy.MaxSizeMb <= 0 {
+		panic("附件大小上限必须大于零")
+	}
+	return policy
+}()
 
 func calcUploadFileHash(file *multipart.FileHeader, bizType string, uploaderID uint) (string, error) {
 	src, err := file.Open()
@@ -176,13 +172,13 @@ func UploadFile(c *gin.Context) {
 		return
 	}
 
-	if file.Size > maxFileSize {
-		utils.BadRequest(c, "文件大小不能超过30MB")
+	if file.Size > uploadPolicy.MaxSizeMb<<20 {
+		utils.BadRequest(c, fmt.Sprintf("文件大小不能超过%dMB", uploadPolicy.MaxSizeMb))
 		return
 	}
 
 	ext := strings.ToLower(filepath.Ext(file.Filename))
-	if !uploadAllowedExts[bizType][ext] {
+	if !slices.Contains(uploadPolicy.ExtensionGroups[uploadPolicy.BusinessTypes[bizType]], ext) {
 		utils.BadRequest(c, "该类附件不支持此文件格式")
 		return
 	}
