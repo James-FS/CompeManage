@@ -122,7 +122,7 @@ GitHub Actions 运行 Go 竞态测试、独立 MySQL 权限回归、前端单元
 1. 在后端目录将 `docker-compose.prod.example.yml` 和 `config/config-prod.example.yaml` 分别复制为 `docker-compose.prod.yml` 和 `config/config-prod.yaml`。填入部署环境的数据库密码、JWT 密钥、CAS 配置和数据大厅凭据，并核对生产 Compose 的后端镜像。
 2. 在后端目录运行 `docker compose -f docker-compose.prod.yml up -d`。该配置启动后端、MySQL 和 Redis。构建前端后，由 Nginx 等 Web 服务提供 `dist/`，将同域的 `/api/` 请求转发到后端。CAS 回调地址应与对外访问地址一致。
 3. 部署配置将后端 `./static` 挂载到容器的 `/app/static` 持久化上传文件。已有容器首次使用该挂载前，先将旧容器的 `/app/static` 内容复制到宿主机对应目录。
-4. 旧库升级前先备份数据库。升级到单角色模型时，在启动新版本应用前运行 `go run ./cmd/user_role_migrate --mode dry-run` 检查迁移报告。实际迁移和校验按[后端 README](CompeManage_backend/README.md#数据库迁移)执行。
+4. 旧库升级前先备份数据库。升级到单角色模型时，在启动新版本应用前运行 `go run ./cmd/user_role_migrate --mode dry-run` 检查迁移报告。实际迁移和校验按[数据库迁移](docs/后端开发.md#数据库迁移)执行。
 
 后端每 5 分钟更新赛事状态，每 6 小时同步本科生、教职工、学院和部门数据。数据同步依赖学校网络与数据大厅凭据，研究生同步目前暂停。
 
@@ -132,5 +132,5 @@ GitHub Actions 运行 Go 竞态测试、独立 MySQL 权限回归、前端单元
 - [角色与权限参考](docs/角色与权限参考.md)
 - [数据流转与权限速查](docs/数据流转与权限速查.md)
 - [测试与验收](docs/测试与验收.md)
-- [后端 README](CompeManage_backend/README.md)
+- [后端开发](docs/后端开发.md)
 - [前端开发](docs/前端开发.md)

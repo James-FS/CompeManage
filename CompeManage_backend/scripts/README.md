@@ -1,42 +1,16 @@
-# K6 压力测试配置
+# 后端测试脚本
 
-## 目标
-- 目标 QPS: 5000
-- 测试场景: 需要 JWT 认证的 API 接口
+命令从 `CompeManage_backend/` 执行。先按[后端开发](../../docs/后端开发.md#本地启动)启动独立测试实例，确认脚本中的目标地址、账号和请求路径与测试环境一致。
 
-## 测试接口列表
-1. `GET /api/notice/list` - 通知列表
-2. `GET /api/comp/list` - 赛事列表
-3. `GET /api/award/list` - 奖项列表
-4. `GET /api/reg/my-reg` - 我的报名
+| 文件 | 用途 |
+| --- | --- |
+| [stress-test.js](stress-test.js) | 使用 `TEST_TOKEN` 运行带认证的 k6 读接口用例 |
+| [auth-stress-test.js](auth-stress-test.js) | k6 登录与认证后接口用例 |
+| [smoke-login.ps1](smoke-login.ps1) | 本地登录及会话冒烟检查 |
 
-## 运行方式
-
-### 1. 本地快速测试 (单节点)
-```bash
-# 先运行服务
-cd e:/CompeManage_backend/CompeManage_backend
-go run main.go &
-
-# 运行压测
-TEST_TOKEN='测试环境的访问令牌' k6 run scripts/stress-test.js
+```powershell
+$env:TEST_TOKEN = '测试环境的访问令牌'
+k6 run scripts/stress-test.js
 ```
 
-### 2. 高并发压测 (5K QPS)
-```bash
-TEST_TOKEN='测试环境的访问令牌' k6 run scripts/stress-test.js --out influxdb=http://localhost:8086
-```
-
-### 3. 使用场景模式
-```bash
-k6 run scenarios-test.js
-```
-
-## 前置要求
-1. 安装 k6: `brew install k6` / `choco install k6` / `winget install k6`
-2. 可选: InfluxDB + Grafana 用于可视化
-
-## 测试结果指标
-- http_req_duration: 平均响应时间
-- http_req_failed: 请求失败率
-- iteration_duration: 迭代间隔
+负载测试前安装 k6。结果重点看 `http_req_duration`、`http_req_failed` 和 `iteration_duration`。其他自动化测试入口见[测试与验收](../../docs/测试与验收.md)。
