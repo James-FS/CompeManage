@@ -107,6 +107,8 @@ const downloadAllAwardAttachments = async () => {
 }
 const upsertCompetitionOption = competition => {
   if (!competition?.id) return
+  // 2026-12-07 修复：无赛事名称时不写入下拉项，避免"赛事 353"这类占位名进入选中值和下拉列表。
+  if (!String(competition.comp_name || '').trim()) return
   const id = String(competition.id)
   const normalized = { ...competition, id }
   const existingIndex = competitionOptions.value.findIndex(item => String(item.id) === id)
@@ -121,8 +123,10 @@ const loadCompetitionOptions = async keyword => {
     const res = await api.getAwardCompList(params)
     if (requestID !== competitionSearchRequest) return
     const list = (res.data?.list || []).map(item => ({ ...item, id: String(item.id) }))
+    // 2026-12-07 修复：当前赛事不在本页结果时，仅保留带真实名称的项；
+    // 不再把"赛事 N"占位项塞进下拉列表，避免出现选不中的伪选项。
     const current = competitionOptions.value.find(item => String(item.id) === compID.value)
-    if (current && !list.some(item => item.id === compID.value)) list.unshift(current)
+    if (current?.comp_name && !list.some(item => item.id === compID.value)) list.unshift(current)
     competitionOptions.value = list
   } catch (e) {
     if (requestID === competitionSearchRequest) ElMessage.error(`赛事列表加载失败：${errorMessage(e)}`)
@@ -155,15 +159,15 @@ const fetchCompetitionName = async id => {
     if (id !== compID.value) return
     const competition = res.data || {}
     competitionName.value = competition.comp_name || ''
-    upsertCompetitionOption({ ...competition, id, comp_name: competitionName.value || `赛事 ${id}` })
+    // 2026-12-07 修复：无名称时不写占位名，交给下拉列表自行展示。
+    upsertCompetitionOption({ ...competition, id, comp_name: competitionName.value })
   } catch (e) {
     if (id === compID.value) {
-      // 2026-11-27 修复：详情接口失败时，从赛事列表（competitionOptions）回退取名称，
-      // 避免显示"赛事 123"占位符。找不到才用占位。
+      // 2026-12-07 修复：详情接口失败时只回退到列表里的真实名称；
+      // 找不到就不写占位名（保持空），彻底避免"赛事 353"出现在选中框里。
       const existing = competitionOptions.value.find(item => String(item.id) === String(id))
-      const fallbackName = existing?.comp_name || `赛事 ${id}`
       competitionName.value = existing?.comp_name || ''
-      upsertCompetitionOption({ id, comp_name: fallbackName, ...(existing || {}) })
+      if (existing?.comp_name) upsertCompetitionOption(existing)
       ElMessage.error(errorMessage(e))
     }
   }
@@ -321,9 +325,9 @@ const deleteSelectedAwards = async () => {
 const handleExport = async () => {
   if (exporting.value) return
   const id = compID.value
-  // 2026-11-27 修复：导出文件名也回退到列表数据，避免"赛事123"
-  const fallbackExportName = competitionOptions.value.find(item => String(item.id) === String(compID.value))?.comp_name || `赛事${compID.value}`
-  const safeCompetitionName = (competitionName.value || fallbackExportName).replace(/[\\/:*?"<>|]/g, '_').trim()
+  // 2026-12-07 修复：导出文件名只用真实名称；取不到时用中性名称，不拼"赛事N"。
+  const listName = competitionOptions.value.find(item => String(item.id) === String(compID.value))?.comp_name
+  const safeCompetitionName = String(competitionName.value || listName || '获奖名单').replace(/[\\/:*?"<>|]/g, '_').trim()
   exporting.value = true
   try {
     const res = await api.getCompAwards(id, { ...awardFilters(), keyword: keyword.value.trim() })
@@ -389,9 +393,10 @@ watch(() => route.params.id, id => {
   awardTable.value?.clearSelection()
   teamEdit.value = null
   memberEdit.value = null
-  // 2026-11-27 修复：占位名称优先用已有列表数据，避免显示"赛事 123"
+  // 2026-12-07 修复：不再为当前赛事预置"赛事 N"占位项；
+  // 已有真实名称才预先写入，否则等详情接口返回后再写。
   const existingOpt = competitionOptions.value.find(item => String(item.id) === nextID)
-  upsertCompetitionOption({ id: nextID, comp_name: existingOpt?.comp_name || `赛事 ${nextID}`, ...(existingOpt || {}) })
+  if (existingOpt?.comp_name) upsertCompetitionOption(existingOpt)
   fetchCompetitionName(nextID)
 }, { immediate: true })
 watch([compID, page, pageSize, searchKeyword, categoryFilter, levelFilter, trackFilter], () => fetchData(), { immediate: true })
