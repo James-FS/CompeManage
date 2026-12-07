@@ -10,5 +10,4 @@ static/
 .env.*
 !.env.example
 config/config-dev.yaml
-config/config-prod.yaml
 docker-compose.prod.yml
