@@ -37,13 +37,29 @@ const levelMap = {
 
 
 // --- 筛选与搜索 ---
+const auditListStateStorageKey = 'awardAuditListState'
+
+function consumeSavedAuditListState() {
+  const serialized = sessionStorage.getItem(auditListStateStorageKey)
+  sessionStorage.removeItem(auditListStateStorageKey)
+  return serialized ? JSON.parse(serialized) : null
+}
+
+const savedAuditListState = consumeSavedAuditListState()
+const savedPage = Number.isInteger(savedAuditListState?.page) && savedAuditListState.page > 0
+  ? savedAuditListState.page
+  : 1
+const allowedPageSizes = [10, 20, 30, 40, 50, 100]
+const savedPageSize = allowedPageSizes.includes(savedAuditListState?.pageSize)
+  ? savedAuditListState.pageSize
+  : 10
 const queryForm = reactive({
-  page: 1,
-  pageSize: 10,
-  keyword: '', // 学生姓名/学号
-  status: '', // 审核状态
-  award_level: '', // 获奖等级
-  comp_name: '', // 赛事名称
+  page: savedPage,
+  pageSize: savedPageSize,
+  keyword: savedAuditListState?.keyword ?? '', // 学生姓名/学号
+  status: savedAuditListState?.status ?? '', // 审核状态
+  award_level: savedAuditListState?.award_level ?? '', // 获奖等级
+  comp_name: savedAuditListState?.comp_name ?? '', // 赛事名称
 })
 
 function handleReset() {
@@ -148,6 +164,7 @@ const handleQuickPass = (row) => {
 
 // --- 详情页跳转 ---
 function navigateToDetail(row) {
+  sessionStorage.setItem(auditListStateStorageKey, JSON.stringify({ ...queryForm }))
   router.push(`/award/audit/detail/${row.id}`)
 }
 
