@@ -265,6 +265,43 @@ const saveMember = async () => {
   } catch (e) { ElMessage.error(errorMessage(e)) }
   finally { saving.value = false }
 }
+// 2026-12-08：已审核通过的记录可撤回审核（驳回），退回申报人修改后重新提交。
+const revokingAwardID = ref('')
+const revokeAward = async row => {
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      `撤回「${row.project_name || '该项目'}」的审核后，记录将退回申报人修改，并从导出名单和统计中移除。请填写驳回原因。`,
+      '撤回审核',
+      {
+        confirmButtonText: '确认撤回',
+        cancelButtonText: '取消',
+        type: 'warning',
+        inputType: 'textarea',
+        inputPlaceholder: '请填写驳回原因（必填）',
+        inputValidator: value => (String(value || '').trim() ? true : '请填写驳回原因'),
+      }
+    )
+    reason = String(result.value || '').trim()
+  } catch {
+    return
+  }
+
+  revokingAwardID.value = String(row.id)
+  try {
+    // 获奖名单列表不返回 update_time，这里不传版本，服务端按现有状态校验。
+    await api.revokeAwardAudit(row.id, reason)
+    if (memberTeam.value?.id === row.id) memberTeam.value = null
+    if (teamEdit.value?.id === row.id) teamEdit.value = null
+    clearAwardSelection()
+    await fetchData()
+    ElMessage.success('已撤回审核，申报人可修改后重新提交')
+  } catch (e) {
+    if (!e.messageShown) ElMessage.error(errorMessage(e))
+  } finally {
+    revokingAwardID.value = ''
+  }
+}
 const deleteAward = async row => {
   try {
     await ElMessageBox.confirm(
@@ -476,7 +513,7 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
         <el-table-column label="获奖成员（可点击查看）" min-width="230" align="center"><template #default="{ row }"><el-button link type="primary" @click="memberTeam = row">{{ row.members.map(m => m.name).join('、') || '历史成员待核对' }}</el-button></template></el-table-column>
         <el-table-column label="指导老师" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ advisorNames(row.advisor_info) }}</template></el-table-column>
         <el-table-column prop="remark" label="备注" min-width="145" show-overflow-tooltip />
-        <el-table-column label="操作" width="285" align="center"><template #default="{ row }"><el-button link type="primary" :icon="Download" :loading="downloadingAwardID === String(row.id)" :disabled="!awardProofAttachments(row).length || downloadingAllAttachments || (!!downloadingAwardID && downloadingAwardID !== String(row.id))" @click="downloadRowAttachments(row)">下载附件</el-button><el-button v-if="row.can_edit_team" link type="primary" :icon="Edit" @click="openTeam(row)">修改</el-button><el-button v-if="row.can_delete" link type="danger" :icon="Delete" :loading="deletingAwardID === String(row.id)" :disabled="!!deletingAwardID && deletingAwardID !== String(row.id)" @click="deleteAward(row)">删除</el-button></template></el-table-column>
+        <el-table-column label="操作" width="285" align="center"><template #default="{ row }"><el-button link type="primary" :icon="Download" :loading="downloadingAwardID === String(row.id)" :disabled="!awardProofAttachments(row).length || downloadingAllAttachments || (!!downloadingAwardID && downloadingAwardID !== String(row.id))" @click="downloadRowAttachments(row)">下载附件</el-button><el-button v-if="row.can_edit_team && (row.status === 'approved' || row.status === '1')" link type="warning" :loading="revokingAwardID === String(row.id)" :disabled="!!revokingAwardID && revokingAwardID !== String(row.id)" @click="revokeAward(row)">撤回审核</el-button><el-button v-if="row.can_edit_team" link type="primary" :icon="Edit" @click="openTeam(row)">修改</el-button><el-button v-if="row.can_delete" link type="danger" :icon="Delete" :loading="deletingAwardID === String(row.id)" :disabled="!!deletingAwardID && deletingAwardID !== String(row.id)" @click="deleteAward(row)">删除</el-button></template></el-table-column>
         <template #empty><el-empty v-if="dataLoaded" description="暂无数据" /></template>
       </el-table>
       <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="teamCount" :page-sizes="[10,20,50]" layout="total, sizes, prev, pager, next" style="margin-top: 18px; justify-content: flex-end" />
