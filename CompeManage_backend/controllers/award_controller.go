@@ -546,12 +546,13 @@ func GetStudentMyAwardList(c *gin.Context) {
 	}
 	offset := (page - 1) * size
 
+	orderMembersByID := func(db *gorm.DB) *gorm.DB { return db.Order("id ASC") }
 	dbQuery := database.DB.WithContext(c.Request.Context()).Model(&models.Award{}).
 		Preload("Register").
 		Preload("Register.Leader").
 		Preload("Register.Competition").
-		Preload("Register.Members").
-		Preload("Members").Preload("Competition").
+		Preload("Register.Members", orderMembersByID).
+		Preload("Members", orderMembersByID).Preload("Competition").
 		Where("EXISTS (SELECT 1 FROM award_members WHERE award_members.award_id = awards.id AND award_members.student_id = ? AND award_members.delete_time IS NULL) OR (NOT EXISTS (SELECT 1 FROM award_members WHERE award_members.award_id = awards.id AND award_members.delete_time IS NULL) AND EXISTS (SELECT 1 FROM registers WHERE registers.id = awards.reg_id AND registers.delete_time IS NULL AND (registers.leader_id = ? OR EXISTS (SELECT 1 FROM reg_members WHERE reg_members.reg_id = registers.id AND reg_members.username = (SELECT username FROM users WHERE id = ?)))))", studentID, studentID, studentID)
 
 	if compIDStr != "" {
