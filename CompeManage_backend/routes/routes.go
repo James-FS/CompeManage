@@ -285,6 +285,10 @@ func SetupRoutes(r *gin.Engine) {
 		award.PUT("/audit/:id/pass",
 			middleware.RequirePermission("award:audit"),
 			controllers.PassAwardAudit)
+		// 2026-12-08：已审核通过的记录可撤回审核（驳回），退回申报人修改后重新提交。
+		award.PUT("/audit/:id/revoke",
+			middleware.RequirePermission("award:audit"),
+			controllers.RevokeAwardAudit)
 		award.PUT("/audit/:id/reject",
 			middleware.RequirePermission("award:audit"),
 			controllers.RejectAwardAudit)
