@@ -50,6 +50,13 @@ func RevokeAwardAudit(c *gin.Context) {
 		return
 	}
 
+	// 需要审核的只有学生端申报（source=supplement），导入记录不走审核流程。
+	// 撤回与审核范围保持一致，导入记录仍走名单页的编辑与删除。
+	if award.Source != "supplement" {
+		utils.BadRequest(c, "仅学生申报的获奖记录可以撤回审核；导入记录请直接编辑或删除")
+		return
+	}
+
 	// 只允许撤回已通过的记录；待审核走正常审核，已驳回无需重复处理。
 	if award.Status != awardExportApprovedStatus && award.Status != awardExportLegacyStatus {
 		utils.BadRequest(c, "仅已审核通过的记录可以撤回审核")

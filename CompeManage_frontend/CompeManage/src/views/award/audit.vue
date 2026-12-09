@@ -162,6 +162,33 @@ const handleQuickPass = (row) => {
   }).catch(() => {})
 }
 
+// 2026-12-09：已审核通过的学生申报可撤回审核（驳回），退回申报人修改后重新提交。
+// 需要审核的只有学生端申报，导入记录走获奖名单页的编辑与删除。
+const handleRevoke = (row) => {
+  ElMessageBox.prompt(
+    `撤回 [${row.student_name}] 的审核后，记录将退回申报人修改，并从导出名单和统计中移除。请填写驳回原因。`,
+    '撤回审核',
+    {
+      confirmButtonText: '确认撤回',
+      cancelButtonText: '取消',
+      type: 'warning',
+      inputType: 'textarea',
+      inputPlaceholder: '请填写驳回原因（必填）',
+      inputValidator: value => (String(value || '').trim() ? true : '请填写驳回原因'),
+    }
+  ).then(async ({ value }) => {
+    try {
+      const res = await api.revokeAwardAudit(row.id, String(value || '').trim())
+      if (res.code === 200) {
+        ElMessage.success('已撤回审核，申报人可修改后重新提交')
+        await fetchAwardList()
+      }
+    } catch (e) {
+      if (!e.messageShown) ElMessage.error(e.message || '撤回失败，请重试')
+    }
+  }).catch(() => {})
+}
+
 // --- 详情页跳转 ---
 function navigateToDetail(row) {
   sessionStorage.setItem(auditListStateStorageKey, JSON.stringify({ ...queryForm }))
@@ -323,11 +350,14 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="150" align="center" fixed="right">
+        <el-table-column label="操作" width="220" align="center" fixed="right">
           <template #default="{ row }">
             <el-button link class="btn-detail" @click="navigateToDetail(row)"> 详情 </el-button>
             <el-button v-if="row.status === 0" link class="btn-pass" @click="handleQuickPass(row)">
               通过
+            </el-button>
+            <el-button v-if="row.status === 1" link class="btn-revoke" @click="handleRevoke(row)">
+              撤回审核
             </el-button>
           </template>
         </el-table-column>
