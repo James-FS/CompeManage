@@ -490,8 +490,11 @@ const handleFileChange = async file => {
     const headers = (rows[0] || []).map(v => String(v).trim())
     const columnIndexes = Object.fromEntries(columns.value.map(column => [column.key, headers.indexOf(column.excelHeader || column.label)]))
     if (columnIndexes.college < 0) columnIndexes.college = headers.indexOf('所属学院')
-    if (columnIndexes.award_month < 0) columnIndexes.award_month = headers.indexOf('获奖时间')
-    if (columnIndexes.award_month < 0) columnIndexes.award_month = headers.indexOf('获奖时间（年/月/日）')
+    // 2026-12-09：表头改为「获奖时间（20XX-XX）」，同时兼容历史模板的旧表头。
+    for (const alias of ['获奖时间（20XX-XX）', '获奖时间（年/月）', '获奖时间', '获奖时间（年/月/日）']) {
+      if (columnIndexes.award_month >= 0) break
+      columnIndexes.award_month = headers.indexOf(alias)
+    }
     const advisorIndex = headers.indexOf('指导教师工号')
     const advisorCollegeIndex = headers.indexOf('指导教师所在学院')
     const date1904 = Boolean(workbook.Workbook?.WBProps?.date1904)

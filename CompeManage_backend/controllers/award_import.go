@@ -19,13 +19,20 @@ import (
 	"unicode/utf8"
 )
 
-var awardImportHeaders = []string{"序号", "学号", "学生姓名", "所属单位", "所在专业", "参赛项目名称", "获奖时间（年/月）", "获奖类别", "获奖等级", "指导教师工号", "指导教师所在学院", "备注"}
-var awardTemplateHeaders = []string{"序号", "成员学号", "参赛项目名称", "赛道名称", "获奖时间（年/月）", "获奖类别", "获奖等级", "指导教师工号", "备注"}
+// awardTimeHeader 是获奖时间列的表头文字，模板导出与解析共用。
+// 2026-12-09：文案从“获奖时间（年/月）”改为“获奖时间（20XX-XX）”，让填写者直接看到规范格式。
+const awardTimeHeader = "获奖时间（20XX-XX）"
+
+// awardTimeHeaderAliases 兼容历史模板：旧表头仍可导入，避免已下发的模板立即失效。
+var awardTimeHeaderAliases = []string{awardTimeHeader, "获奖时间（年/月）", "获奖时间（年/月/日）", "获奖时间"}
+
+var awardImportHeaders = []string{"序号", "学号", "学生姓名", "所属单位", "所在专业", "参赛项目名称", awardTimeHeader, "获奖类别", "获奖等级", "指导教师工号", "指导教师所在学院", "备注"}
+var awardTemplateHeaders = []string{"序号", "成员学号", "参赛项目名称", "赛道名称", awardTimeHeader, "获奖类别", "获奖等级", "指导教师工号", "备注"}
 var awardTemplateNotes = []string{
 	"说明：1. 获奖类别：校级（也可填校赛）、省级、省部级、国家级、国际级；国际级统一保存为国家级。",
 	"2. 获奖等级：指特等奖、一等奖、二等奖、三等奖，冠军（金奖）等同于一等奖，亚军（银奖）等同于二等奖，季军（铜奖）等同于三等奖。如冠亚季军、金银铜奖从一等奖获奖者中决出，则按一等奖计算。",
 	"3. 每行填写一项团队获奖。多名成员的学号用逗号或顿号分隔。序号为“示例”的行可保留或删除，上传时会自动跳过。",
-	"4. 获奖时间填写 YYYY-MM 或 YYYY.MM；日期版模板中的 YYYY-MM-DD 也可导入并按月份保存。",
+	"4. 获奖时间按 20XX-XX 填写，例如 2026-10；也接受 2026.10，日期版模板中的 2026-10-15 可导入并按月份保存。",
 	"5. 学生姓名、所属单位和所在专业由系统按学号填充。",
 	"6. 指导教师只需填写教职工工号；教师、赛事负责人、专家、院负责人和校负责人均可担任指导教师。多人可用逗号、空格、顿号或分号分隔，系统按工号自动获取姓名和学院，无需填写教师所在学院；不填表示无指导教师。",
 	"7. 参赛项目名称和赛道名称可留空，同名的不同队请分别填写在不同的行。",
@@ -477,17 +484,17 @@ func newAwardTemplateLayout(headers, notes []string) *excelize.File {
 	project.Alignment = &excelize.Alignment{Horizontal: "left", Vertical: "center", WrapText: true}
 	projectID, _ := f.NewStyle(&project)
 	noteID, _ := f.NewStyle(&excelize.Style{Alignment: &excelize.Alignment{Horizontal: "left", WrapText: true, Vertical: "center"}, Font: &excelize.Font{Family: "宋体", Size: 12, Color: "000000"}})
-	widths := map[string]float64{"序号": 7, "学号": 15, "学生姓名": 12, "所属单位": 23, "所在专业": 21, "参赛项目名称": 38, "获奖时间（年/月）": 15, "获奖类别": 13, "获奖等级": 13, "指导教师工号": 24, "备注": 14, "赛事名称": 38, "赛事年份": 13, "赛事编号": 18}
+	widths := map[string]float64{"序号": 7, "学号": 15, "学生姓名": 12, "所属单位": 23, "所在专业": 21, "参赛项目名称": 38, awardTimeHeader: 18, "获奖类别": 13, "获奖等级": 13, "指导教师工号": 24, "备注": 14, "赛事名称": 38, "赛事年份": 13, "赛事编号": 18}
 	widths["成员学号"], widths["赛道名称"] = 35, 22
 	example := map[string]string{
 		"序号": "示例", "赛事名称": "示例赛事", "成员学号": "001234、001235、001236",
-		"参赛项目名称": "智能小车", "赛道名称": "创新赛道", "获奖时间（年/月）": "2026-10",
+		"参赛项目名称": "智能小车", "赛道名称": "创新赛道", awardTimeHeader: "2026-10",
 		"获奖类别": "省级", "获奖等级": "一等奖", "指导教师工号": "001001、001002", "备注": "示例行，可删除",
 	}
 	for i, h := range headers {
 		col, _ := excelize.ColumnNumberToName(i + 1)
 		switch h {
-		case "学号", "成员学号", "获奖时间（年/月）", "赛事年份", "赛事编号", "指导教师工号":
+		case "学号", "成员学号", awardTimeHeader, "赛事年份", "赛事编号", "指导教师工号":
 			f.SetColStyle(sheet, col, textColumnID)
 		}
 		f.SetCellValue(sheet, col+"1", h)
@@ -501,7 +508,7 @@ func newAwardTemplateLayout(headers, notes []string) *excelize.File {
 	for i, h := range headers {
 		col, _ := excelize.ColumnNumberToName(i + 1)
 		switch h {
-		case "学号", "成员学号", "获奖时间（年/月）", "赛事年份", "赛事编号", "指导教师工号":
+		case "学号", "成员学号", awardTimeHeader, "赛事年份", "赛事编号", "指导教师工号":
 			f.SetCellStyle(sheet, col+"2", col+"13", textID)
 		case "参赛项目名称", "赛事名称":
 			f.SetCellStyle(sheet, col+"3", col+"13", projectID)
@@ -567,7 +574,7 @@ func readAwardSheet(f *excelize.File) ([][]string, error) {
 					rows[i][column] = raw
 				}
 			}
-		case "获奖时间（年/月）", "获奖时间（年/月/日）", "获奖时间":
+		case awardTimeHeader, "获奖时间（年/月）", "获奖时间（年/月/日）", "获奖时间":
 			for i := 1; i < len(rawRows) && i < len(rows); i++ {
 				if column >= len(rawRows[i]) || column >= len(rows[i]) || rawRows[i][column] == rows[i][column] {
 					continue
@@ -628,13 +635,17 @@ func parseAwardSheet(rows [][]string) ([]AwardImportRow, error) {
 		if h == "学生姓名" || h == "所属单位" || h == "所在专业" {
 			continue
 		}
-		if h == "获奖时间（年/月）" {
-			if _, ok := columns[h]; !ok {
-				_, dateTemplateOK := columns["获奖时间（年/月/日）"]
-				_, shortHeaderOK := columns["获奖时间"]
-				if !dateTemplateOK && !shortHeaderOK {
-					return nil, fmt.Errorf("缺少表头 %s，请下载新版模板", h)
+		if h == awardTimeHeader {
+			// 兼容历史模板的三种旧表头，避免已下发模板立即失效。
+			matched := false
+			for _, alias := range awardTimeHeaderAliases {
+				if _, ok := columns[alias]; ok {
+					matched = true
+					break
 				}
+			}
+			if !matched {
+				return nil, fmt.Errorf("缺少表头 %s，请下载新版模板", h)
 			}
 			continue
 		}
@@ -657,12 +668,11 @@ func parseAwardSheet(rows [][]string) ([]AwardImportRow, error) {
 			}
 			return strings.TrimSpace(row[i])
 		}
-		awardDate := value("获奖时间（年/月）")
-		if awardDate == "" {
-			awardDate = value("获奖时间（年/月/日）")
-		}
-		if awardDate == "" {
-			awardDate = value("获奖时间")
+		awardDate := ""
+		for _, alias := range awardTimeHeaderAliases {
+			if awardDate = value(alias); awardDate != "" {
+				break
+			}
 		}
 		r := AwardImportRow{RowNumber: index + 2, StudentNumber: value("学号"), Name: value("学生姓名"), College: value("所属单位"), Major: value("所在专业"), ProjectName: value("参赛项目名称"), AwardMonth: awardDate, Category: value("获奖类别"), AwardName: value("获奖等级"), AdvisorUsernames: normalizeAdvisorList(value("指导教师工号")), AdvisorColleges: normalizeAdvisorList(value("指导教师所在学院")), Remark: value("备注"), CompName: value("赛事名称"), CompYear: value("赛事年份"), CompCode: value("赛事编号")}
 		members := value("成员学号")

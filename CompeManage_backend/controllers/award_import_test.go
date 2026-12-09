@@ -95,6 +95,32 @@ func TestAwardTemplateGeneration(t *testing.T) {
 	require.Equal(t, "000321、000322", *rows[0].MemberStudentIDs)
 }
 
+// 2026-12-09：获奖时间列的表头改为「获奖时间（20XX-XX）」，需同时兼容历史模板的旧表头。
+func TestAwardTimeHeaderAliases(t *testing.T) {
+	require.Equal(t, "获奖时间（20XX-XX）", awardTimeHeader)
+	require.Contains(t, awardImportHeaders, awardTimeHeader, "模板表头应使用新文案")
+	require.NotContains(t, awardImportHeaders, "获奖时间（年/月）", "模板表头不应再出现旧文案")
+
+	// 旧表头仍需可识别，避免已下发模板失效。
+	require.Contains(t, awardTimeHeaderAliases, "获奖时间（年/月）")
+	require.Contains(t, awardTimeHeaderAliases, "获奖时间（年/月/日）")
+	require.Contains(t, awardTimeHeaderAliases, "获奖时间")
+
+	build := func(header string) [][]string {
+		return [][]string{
+			{"序号", "学号", "学生姓名", "所属单位", "所在专业", "参赛项目名称", header, "获奖类别", "获奖等级", "备注"},
+			{"1", "000001", "张三", "计算机学院", "软件工程", "项目A", "2026-10", "省级", "一等奖", ""},
+		}
+	}
+
+	for _, header := range []string{"获奖时间（20XX-XX）", "获奖时间（年/月）", "获奖时间（年/月/日）", "获奖时间"} {
+		rows, err := parseAwardSheet(build(header))
+		require.NoError(t, err, "表头 %s 应可解析", header)
+		require.Len(t, rows, 1, "表头 %s 应解析出 1 行", header)
+		require.Equal(t, "2026-10", rows[0].AwardMonth, "表头 %s 的获奖时间应正确取值", header)
+	}
+}
+
 // 三元组校验（任务6/8）：工号必须为系统可选教师，学院须与归属一致
 func TestResolveAwardAdvisors(t *testing.T) {
 	sqlDB, mock, err := sqlmock.New()
