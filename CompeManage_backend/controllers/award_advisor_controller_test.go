@@ -161,8 +161,8 @@ func TestCollegeAdvisorAwardProofAccess(t *testing.T) {
 			scope := &UserAccessScope{RoleCode: "college_admin", ManagedCollegeID: &college}
 			record := models.FileRecord{BizType: "award_cert", FileHash: "01234567890123456789012345678901", OriginalName: "proof.pdf"}
 			url := buildDownloadURL(record.BizType, record.FileHash, record.OriginalName)
-			query := "SELECT count.*FROM `awards`.*proof_url IN.*cd.college_id = \\?"
-			args := []driver.Value{url, record.StoragePath, url, record.StoragePath, college}
+			query := "SELECT count.*FROM `awards`.*proof_url IN.*CASE.*leader.is_leader = TRUE.*colleges.id = \\?.*ELSE cd.college_id = \\? END\\)"
+			args := []driver.Value{url, record.StoragePath, url, record.StoragePath, college, college}
 			if tc.canView {
 				c.Set("permission_codes", []string{"award:advisor:list"})
 				query += " OR \\(EXISTS .*aa.award_id.*aa.username = \\(SELECT `username` FROM `users`.*identity_type = 'staff'.*`users`.`delete_time` IS NULL\\)"

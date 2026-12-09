@@ -1,0 +1,159 @@
+package controllers
+
+import (
+	"CompeManage_backend/models"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+)
+
+func TestUnassignedCompetitionAwardAuditMySQL(t *testing.T) {
+	db := newAwardMySQLTestDB(t)
+	require.NoError(t, db.AutoMigrate(&models.CompDeclaration{}, &models.Summary{}))
+	colleges := []models.College{
+		{Name: "提交人学院", IsValid: true},
+		{Name: "项目队长学院", IsValid: true},
+		{Name: "赛事所属学院", IsValid: true},
+	}
+	require.NoError(t, db.Create(&colleges).Error)
+	applicant := models.User{Username: "AUDIT01", Realname: "提交学生", College: colleges[0].Name, IdentityType: "student"}
+	captain := models.User{Username: "AUDIT02", Realname: "项目队长", College: colleges[1].Name, IdentityType: "student"}
+	unmapped := models.User{Username: "AUDIT03", Realname: "学院资料待补正", College: "未登记的学院", IdentityType: "student"}
+	auditor := models.User{Username: "AUDIT04", Realname: "审核员", IdentityType: "staff"}
+	for _, user := range []*models.User{&applicant, &captain, &unmapped, &auditor} {
+		require.NoError(t, db.Create(user).Error)
+	}
+	comp := models.CompDirectory{CompCode: "AUDIT", CompName: "无负责人赛事", ManagerID: auditor.ID, CollegeID: &colleges[2].ID, Year: 2026}
+	require.NoError(t, db.Create(&comp).Error)
+	require.NoError(t, db.Model(&comp).UpdateColumn("manager_id", nil).Error)
+	proof := models.FileRecord{BizType: "award_cert", FileHash: "0123456789abcdef0123456789abcdef", OriginalName: "proof.pdf", UploaderID: applicant.ID, StoragePath: "/static/temp/proof.pdf"}
+	require.NoError(t, db.Create(&proof).Error)
+	proofURL := buildDownloadURL(proof.BizType, proof.FileHash, proof.OriginalName)
+
+	invoke := func(method, url, role string, userID uint, collegeID *uint, id uint, body any, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+		t.Helper()
+		payload, err := json.Marshal(body)
+		require.NoError(t, err)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(method, url, bytes.NewReader(payload))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Set("role_code", role)
+		c.Set("user_id", userID)
+		c.Set("managed_college_id", collegeID)
+		c.Set("permission_codes", []string{"award:audit"})
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(id)}}
+		handler(c)
+		return w
+	}
+	bodyFor := func(project, participation string, roster ...models.User) gin.H {
+		members := make([]gin.H, 0, len(roster))
+		for i, member := range roster {
+			// A client-provided college must not determine audit ownership.
+			members = append(members, gin.H{"name": member.Realname, "student_id": member.Username, "college": colleges[2].Name, "phone": "13800000000", "is_leader": i == 0})
+		}
+		return gin.H{"comp_id": comp.ID, "team_name": project, "participation_type": participation, "award_category": "省级", "award_name": "一等奖", "award_level": "省级一等奖", "award_date": "2026-10-12", "proof_url": proofURL, "members": members}
+	}
+	submit := func(body gin.H) *httptest.ResponseRecorder {
+		return invoke("POST", "/", "student", applicant.ID, nil, 0, body, SubmitStudentAwardSupplement)
+	}
+	pending := func(project string, body gin.H) models.Award {
+		t.Helper()
+		w := submit(body)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var award models.Award
+		require.NoError(t, db.Where("project_name = ?", project).First(&award).Error)
+		return award
+	}
+	teamBody := bodyFor("跨学院团队", "team", captain, applicant)
+	team := pending("跨学院团队", teamBody)
+	individual := pending("个人项目", bodyFor("个人项目", "individual", applicant))
+	w := submit(bodyFor("无法分配的项目", "team", unmapped, applicant))
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "项目负责人所属学院无法匹配")
+
+	for i, expected := range []struct {
+		total int
+		name  string
+	}{
+		{1, applicant.Realname},
+		{1, captain.Realname},
+		{0, ""},
+	} {
+		collegeID := &colleges[i].ID
+		w = invoke("GET", "/?status=0", "college_admin", auditor.ID, collegeID, 0, nil, GetAwardAuditList)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), fmt.Sprintf(`"total":%d`, expected.total))
+		require.Contains(t, w.Body.String(), expected.name)
+		w = invoke("GET", "/", "college_admin", auditor.ID, collegeID, 0, nil, GetStatisticsDashboard)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), fmt.Sprintf(`"title":"获奖待审核","value":%d`, expected.total))
+	}
+	audit := func(method string, college int, id uint, body any, handler gin.HandlerFunc, want int) {
+		t.Helper()
+		w := invoke(method, "/", "college_admin", auditor.ID, &colleges[college].ID, id, body, handler)
+		require.Equal(t, want, w.Code, w.Body.String())
+	}
+	audit("GET", 1, team.ID, nil, GetAwardAuditDetail, http.StatusOK)
+	audit("GET", 0, team.ID, nil, GetAwardAuditDetail, http.StatusForbidden)
+	audit("GET", 2, team.ID, nil, GetAwardAuditDetail, http.StatusForbidden)
+
+	// Use a proof linked solely to the team to isolate project-level authorization.
+	teamProof := proof
+	teamProof.FileHash = "1123456789abcdef0123456789abcdef"
+	teamProof.StoragePath = "/static/temp/team-proof.pdf"
+	teamProofURL := buildDownloadURL(teamProof.BizType, teamProof.FileHash, teamProof.OriginalName)
+	require.NoError(t, db.Model(&team).Updates(map[string]any{"proof_url": teamProofURL, "proof_urls": nil}).Error)
+	_, _, c := buildGET("/")
+	c.Set("permission_codes", []string{"award:audit"})
+	for i := range colleges {
+		scope := &UserAccessScope{UserID: auditor.ID, RoleCode: "college_admin", ManagedCollegeID: &colleges[i].ID}
+		require.Equal(t, i == 1, canAccessAwardProof(t.Context(), c, auditor.ID, scope, teamProof))
+	}
+
+	mixed := gin.H{"ids": []uint{team.ID, individual.ID}, "reason": "材料需要补正"}
+	for _, handler := range []gin.HandlerFunc{BatchPassAwardAudit, BatchRejectAwardAudit} {
+		audit("PUT", 1, 0, mixed, handler, http.StatusForbidden)
+	}
+	require.NoError(t, db.First(&team, team.ID).Error)
+	require.NoError(t, db.First(&individual, individual.ID).Error)
+	require.Equal(t, "draft", team.Status)
+	require.Equal(t, "draft", individual.Status)
+	audit("PUT", 1, 0, gin.H{"ids": []uint{team.ID}}, BatchPassAwardAudit, http.StatusOK)
+	reason := gin.H{"reason": "材料需要补正"}
+	audit("PUT", 2, team.ID, reason, RevokeAwardAudit, http.StatusForbidden)
+	audit("PUT", 1, team.ID, reason, RevokeAwardAudit, http.StatusOK)
+	audit("GET", 1, team.ID, nil, GetAwardChanges, http.StatusOK)
+	audit("GET", 2, team.ID, nil, GetAwardChanges, http.StatusForbidden)
+	audit("PUT", 0, individual.ID, reason, RejectAwardAudit, http.StatusOK)
+
+	require.NoError(t, db.First(&team, team.ID).Error)
+	invalidResubmit := bodyFor("跨学院团队", "team", unmapped, applicant)
+	invalidResubmit["award_id"], invalidResubmit["update_time"] = team.ID, team.UpdatedAt
+	w = submit(invalidResubmit)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "项目负责人所属学院无法匹配")
+	teamBody["award_id"], teamBody["update_time"] = team.ID, team.UpdatedAt
+	w = submit(teamBody)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	legacy := models.Award{CompID: comp.ID, ProjectName: "历史项目", Source: "supplement", Status: "draft", AdvisorInfo: "[]"}
+	require.NoError(t, db.Create(&legacy).Error)
+	audit("GET", 1, legacy.ID, nil, GetAwardAuditDetail, http.StatusForbidden)
+	audit("GET", 2, legacy.ID, nil, GetAwardAuditDetail, http.StatusForbidden)
+	w = invoke("PUT", "/", "school_admin", auditor.ID, nil, legacy.ID, nil, PassAwardAudit)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// Once assigned, the managed competition scope applies again.
+	require.NoError(t, db.Model(&comp).UpdateColumn("manager_id", auditor.ID).Error)
+	audit("GET", 1, team.ID, nil, GetAwardAuditDetail, http.StatusForbidden)
+	audit("GET", 2, team.ID, nil, GetAwardAuditDetail, http.StatusOK)
+	w = invoke("PUT", "/", "competition_manager", auditor.ID, nil, team.ID, nil, PassAwardAudit)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}

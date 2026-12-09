@@ -531,7 +531,7 @@ func canAccessAwardProof(ctx context.Context, c *gin.Context, uid uint, scope *U
 		Where("(awards.proof_url IN ? OR JSON_CONTAINS(awards.proof_urls, JSON_QUOTE(?)) OR JSON_CONTAINS(awards.proof_urls, JSON_QUOTE(?)))", []string{url, record.StoragePath}, url, record.StoragePath)
 	var access *gorm.DB
 	if scope.IsSchoolAdmin() || scope.IsCollegeAdmin() {
-		access = applyCompetitionScope(db, scope, "cd")
+		access = applyAwardAuditScope(db, scope, "cd")
 	} else {
 		access = db.Where(`cd.manager_id = ? OR EXISTS (SELECT 1 FROM award_members am WHERE am.award_id = awards.id AND am.student_id = ? AND am.delete_time IS NULL) OR EXISTS (SELECT 1 FROM registers r WHERE r.id = awards.reg_id AND r.leader_id = ? AND r.delete_time IS NULL)`, uid, uid, uid)
 	}
