@@ -103,8 +103,7 @@ func GetStatisticsDashboard(c *gin.Context) {
 	}
 
 	newAwardBase := func() *gorm.DB {
-		q := database.DB.WithContext(ctx).Model(&models.Award{}).
-			Joins("JOIN comp_directories ON comp_directories.id = awards.comp_id AND comp_directories.delete_time IS NULL")
+		q := awardAuditQuery(database.DB.WithContext(ctx))
 		return applyCompetitionScope(q, scope, "comp_directories")
 	}
 
@@ -145,7 +144,8 @@ func GetStatisticsDashboard(c *gin.Context) {
 		newRegBase().Where("registers.status IN ?", []int{1, 4}).Count(&regPassed).Error,
 		newDeclareBase().Where("declare_status = ?", 1).Count(&declarePending).Error,
 		newDeclareBase().Count(&declareTotal).Error,
-		newAwardBase().Where("awards.status IN ?", []string{"draft", "pending", "0"}).Count(&awardPending).Error,
+		applyAwardAuditScope(awardAuditQuery(database.DB.WithContext(ctx)), scope, "comp_directories").
+			Where("awards.status IN ?", []string{"draft", "pending", "0"}).Count(&awardPending).Error,
 		newAwardBase().Where("awards.status IN ?", []string{"approved", "1"}).Count(&awardApproved).Error,
 		newAwardBase().Joins("JOIN award_members ON award_members.award_id = awards.id AND award_members.delete_time IS NULL").Where("awards.status IN ?", []string{"approved", "1"}).Count(&awardStudents).Error,
 		newSummaryBase().Where("summaries.status = ?", 1).Count(&summaryArchived).Error,

@@ -185,6 +185,10 @@ func GetAwardChanges(c *gin.Context) {
 				return
 			}
 		}
+	} else if role == "college_admin" {
+		if _, ok := requireAwardAuditAccess(c, []uint{a.ID}); !ok {
+			return
+		}
 	} else if _, _, ok := requireAwardCompetition(c, a.CompID); !ok {
 		return
 	}

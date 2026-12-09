@@ -93,7 +93,7 @@ func RevokeAwardAudit(c *gin.Context) {
 
 	update := tx.Model(&models.Award{}).
 		Where("id = ? AND status IN ? AND update_time = ?", award.ID, awardExportFilterStatus(), award.UpdatedAt)
-	update = applyCollegeRelatedCompetitionScope(update, tx, scope, "awards.comp_id")
+	update = applyAwardAuditUpdateScope(update, tx, scope)
 	result := update.Updates(map[string]interface{}{
 		"status":        "rejected",
 		"auditor_id":    operatorID,

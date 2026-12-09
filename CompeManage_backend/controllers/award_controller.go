@@ -785,6 +785,7 @@ func SubmitStudentAwardSupplement(c *gin.Context) {
 
 	submittedMembers := make([]models.AwardMember, 0, len(req.Members))
 	includesApplicant := false
+	var projectCollege string
 	memberIDs := make(map[uint]bool, len(req.Members))
 	for _, member := range req.Members {
 		var user models.User
@@ -804,6 +805,9 @@ func SubmitStudentAwardSupplement(c *gin.Context) {
 		if user.ID == leaderID {
 			includesApplicant = true
 		}
+		if member.IsLeader {
+			projectCollege = user.College
+		}
 		// 2026-11-26 学号一键填充：班级信息从系统用户表取
 		memberClass := ""
 		if user.ClassName != nil {
@@ -818,6 +822,18 @@ func SubmitStudentAwardSupplement(c *gin.Context) {
 	if !includesApplicant {
 		utils.BadRequest(c, "申报人必须是参赛成员，个人赛只能申报本人")
 		return
+	}
+	if comp.ManagerID == 0 {
+		var college models.College
+		err := tx.Select("id").Where("name = ? AND is_valid = ?", projectCollege, true).Take(&college).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			utils.BadRequest(c, "项目负责人所属学院无法匹配，请联系管理员核对学院资料后再提交")
+			return
+		}
+		if err != nil {
+			utils.InternalServerError(c, "查询项目负责人所属学院失败", err)
+			return
+		}
 	}
 
 	var candidates []models.Award
@@ -1040,8 +1056,7 @@ func GetAwardAuditList(c *gin.Context) {
 	compName := c.Query("comp_name")
 	source := c.DefaultQuery("source", "supplement")
 
-	db := database.DB.WithContext(c.Request.Context()).Model(&models.Award{}).
-		Joins("JOIN comp_directories ON comp_directories.id = awards.comp_id")
+	db := awardAuditQuery(database.DB.WithContext(c.Request.Context()))
 
 	if source != "all" {
 		db = db.Where("awards.source = ?", source)
@@ -1065,7 +1080,7 @@ func GetAwardAuditList(c *gin.Context) {
 		utils.Forbidden(c, "没有获奖填报权限")
 		return
 	}
-	db = awardCompetitionScope(db, scope)
+	db = applyAwardAuditScope(db, scope, "comp_directories")
 	db = filterAwardAuditLeader(db, keyword)
 
 	var total int64
@@ -1152,10 +1167,8 @@ func GetAwardAuditDetail(c *gin.Context) {
 		return
 	}
 
-	if _, scoped := c.Get("role_code"); scoped {
-		if _, _, ok := requireAwardCompetition(c, award.CompID); !ok {
-			return
-		}
+	if _, ok := requireAwardAuditAccess(c, []uint{award.ID}); !ok {
+		return
 	}
 	leaderName, leaderID, phone, email := getLeaderMember(award.Register.Members, award.Register.Leader)
 	college := award.Register.Leader.College
@@ -1227,33 +1240,6 @@ func GetAwardAuditDetail(c *gin.Context) {
 	utils.Success(c, resp)
 }
 
-// Validate every requested record before any single or batch audit mutation.
-func requireAwardAuditAccess(c *gin.Context, ids []uint) (*UserAccessScope, bool) {
-	// Real routes always set role_code through AuthRequired.
-	if _, exists := c.Get("role_code"); !exists {
-		return nil, true
-	}
-	db := database.DB.WithContext(c.Request.Context())
-	var awards []models.Award
-	if err := db.Where("id IN ?", ids).Find(&awards).Error; err != nil {
-		utils.InternalServerError(c, "查询申报记录失败", err)
-		return nil, false
-	}
-	checked := make(map[uint]bool)
-	var scope *UserAccessScope
-	for _, award := range awards {
-		if checked[award.CompID] {
-			continue
-		}
-		authorized, _, ok := requireAwardCompetition(c, award.CompID)
-		if !ok {
-			return nil, false
-		}
-		scope = authorized
-		checked[award.CompID] = true
-	}
-	return scope, true
-}
 func PassAwardAudit(c *gin.Context) {
 	idStr := c.Param("id")
 	id, _ := strconv.Atoi(idStr)
@@ -1300,7 +1286,7 @@ func PassAwardAudit(c *gin.Context) {
 		return
 	}
 	update := tx.Model(&models.Award{}).Where("id = ? AND status = ? AND update_time = ?", award.ID, "draft", award.UpdatedAt)
-	update = applyCollegeRelatedCompetitionScope(update, tx, scope, "awards.comp_id")
+	update = applyAwardAuditUpdateScope(update, tx, scope)
 	result := update.Updates(map[string]interface{}{
 		"status":        "approved",
 		"auditor_id":    auditorID,
@@ -1383,7 +1369,7 @@ func RejectAwardAudit(c *gin.Context) {
 		return
 	}
 	update := tx.Model(&models.Award{}).Where("id = ? AND status = ? AND update_time = ?", award.ID, "draft", award.UpdatedAt)
-	update = applyCollegeRelatedCompetitionScope(update, tx, scope, "awards.comp_id")
+	update = applyAwardAuditUpdateScope(update, tx, scope)
 	result := update.Updates(map[string]interface{}{
 		"status":        "rejected",
 		"auditor_id":    auditorID,
@@ -1448,7 +1434,7 @@ func BatchPassAwardAudit(c *gin.Context) {
 		return
 	}
 	update := tx.Model(&models.Award{}).Where("id IN ? AND status = ?", req.IDs, "draft")
-	update = applyCollegeRelatedCompetitionScope(update, tx, scope, "awards.comp_id")
+	update = applyAwardAuditUpdateScope(update, tx, scope)
 	result := update.Updates(map[string]interface{}{
 		"status":        "approved",
 		"auditor_id":    auditorID,
@@ -1528,7 +1514,7 @@ func BatchRejectAwardAudit(c *gin.Context) {
 		return
 	}
 	update := tx.Model(&models.Award{}).Where("id IN ? AND status = ?", req.IDs, "draft")
-	update = applyCollegeRelatedCompetitionScope(update, tx, scope, "awards.comp_id")
+	update = applyAwardAuditUpdateScope(update, tx, scope)
 	result := update.Updates(map[string]interface{}{
 		"status":        "rejected",
 		"auditor_id":    auditorID,
