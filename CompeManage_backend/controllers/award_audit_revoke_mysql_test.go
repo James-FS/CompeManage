@@ -26,16 +26,19 @@ func TestRevokeAwardAuditMySQL(t *testing.T) {
 	comp := models.CompDirectory{CompName: "撤回审核测试赛事", CompLevel: "国家级", CollegeID: &college.ID, ManagerID: admin.ID, Year: 2026}
 	require.NoError(t, db.Create(&comp).Error)
 
-	makeAward := func(status string) models.Award {
-		key := fmt.Sprintf("revoke-%s-%d", status, time.Now().UnixNano())
+	makeAwardWithSource := func(status, source string) models.Award {
+		key := fmt.Sprintf("revoke-%s-%s-%d", status, source, time.Now().UnixNano())
 		a := models.Award{
-			CompID: comp.ID, ProjectName: "撤回测试项目-" + status,
-			ProjectKey: &key, Status: status, Source: "supplement",
+			CompID: comp.ID, ProjectName: "撤回测试项目-" + status + "-" + source,
+			ProjectKey: &key, Status: status, Source: source,
 			AwardCategory: "国家级", AwardLevel: "国家级一等奖", AwardName: "一等奖",
 			LevelRank: 99, AdvisorInfo: "[]",
 		}
 		require.NoError(t, db.Create(&a).Error)
 		return a
+	}
+	makeAward := func(status string) models.Award {
+		return makeAwardWithSource(status, "supplement")
 	}
 
 	invoke := func(role string, userID uint, awardID uint, body map[string]interface{}) *httptest.ResponseRecorder {
@@ -98,6 +101,17 @@ func TestRevokeAwardAuditMySQL(t *testing.T) {
 		award := makeAward("rejected")
 		w := invoke("school_admin", admin.ID, award.ID, map[string]interface{}{"reason": "重复操作"})
 		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("导入来源的记录不能撤回", func(t *testing.T) {
+		award := makeAwardWithSource("approved", "import")
+		w := invoke("school_admin", admin.ID, award.ID, map[string]interface{}{"reason": "导入记录不应走撤回"})
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Contains(t, w.Body.String(), "仅学生申报")
+
+		var got models.Award
+		require.NoError(t, db.First(&got, award.ID).Error)
+		require.Equal(t, "approved", got.Status, "导入记录状态不应改变")
 	})
 
 	t.Run("记录不存在", func(t *testing.T) {
