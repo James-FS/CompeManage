@@ -1,0 +1,35 @@
+name: 缺陷报告
+description: 报告可复现的问题，并说明修复后的预期结果。
+title: '【模块名】'
+body:
+  - type: markdown
+    attributes:
+      value: 请在标题里替换「模块名」，并补充具体问题，例如「【获奖管理】统一导入预览未显示错误行号」。
+  - type: input
+    id: context
+    attributes:
+      label: 页面或接口与操作角色
+      placeholder: 例如 院级管理员 → 获奖管理 → 统一导入
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 写出必要的前置条件和最少的操作步骤。
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 可附上已脱敏的报错、请求 ID、截图或日志。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+      description: 说明按同样步骤操作时，应看到什么结果。
+    validations:
+      required: true
