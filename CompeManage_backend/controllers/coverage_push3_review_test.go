@@ -259,8 +259,8 @@ func TestInitReviewTasks_CollegeAdminForbiddenForOtherCollege(t *testing.T) {
 	defer mock.ExpectationsWereMet()
 
 	// requireUserAccessScope 从 role_code 读；查询按项目来源过滤。
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}))
 
 	body := map[string]interface{}{"comp_id": 1}
 	_, w, c := buildReviewPOSTJSON(body)
@@ -617,8 +617,8 @@ func TestConfirmReviewResult_CollegeAdminForbidden(t *testing.T) {
 	mock := setupReviewDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}))
 
 	body := map[string]interface{}{
 		"comp_id": 1,

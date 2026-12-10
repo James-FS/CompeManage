@@ -544,6 +544,8 @@ func TestGetCompetitionDetail_Success(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow(1, "计算机学院"))
 	mock.ExpectQuery("SELECT .* FROM `users`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "realname"}).AddRow(1, "管理员"))
+	mock.ExpectQuery("SELECT .* FROM `users`.*id IN").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "username", "realname", "college"}).AddRow(1, "T001", "管理员", "计算机学院"))
 
 	_, w, c := buildCompGET("/api/comp/detail/1")
 	c.Params = []gin.Param{{Key: "id", Value: "1"}}

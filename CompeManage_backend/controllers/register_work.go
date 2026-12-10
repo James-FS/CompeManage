@@ -67,10 +67,12 @@ func GetWorkAuditCompList(c *gin.Context) {
 		query = query.Where("comp_directories.comp_name LIKE ?", "%"+name+"%")
 	}
 	if manager := strings.TrimSpace(req.Manager); manager != "" {
-		query = query.Where("users.realname LIKE ?", "%"+manager+"%")
+		query = query.Where(`EXISTS (SELECT 1 FROM users manager_filter WHERE manager_filter.delete_time IS NULL
+			AND manager_filter.realname LIKE ? AND `+competitionManagerMatch("comp_directories", "manager_filter.id")+")", "%"+manager+"%")
 	}
 	if college := strings.TrimSpace(req.College); college != "" {
-		query = query.Where("users.college = ?", college)
+		query = query.Where(`EXISTS (SELECT 1 FROM users unit_filter WHERE unit_filter.delete_time IS NULL
+			AND unit_filter.college = ? AND `+competitionManagerMatch("comp_directories", "unit_filter.id")+")", college)
 	}
 	if status := strings.TrimSpace(req.Status); status != "" {
 		query = query.Where("comp_directories.status = ?", status)
@@ -96,7 +98,13 @@ func GetWorkAuditCompList(c *gin.Context) {
 		if err := query.Select(`
 			comp_directories.id AS comp_id,
 			comp_directories.comp_name AS comp_name,
-			COALESCE(users.realname, '') AS manager_name,
+			COALESCE((SELECT GROUP_CONCAT(manager_profile.realname ORDER BY manager_order.ordinal SEPARATOR '、')
+				FROM JSON_TABLE(
+					CASE WHEN comp_directories.manager_ids IS NULL OR JSON_LENGTH(comp_directories.manager_ids) = 0
+						THEN JSON_ARRAY(comp_directories.manager_id) ELSE comp_directories.manager_ids END,
+					'$[*]' COLUMNS(manager_id BIGINT PATH '$', ordinal FOR ORDINALITY)
+				) manager_order
+				JOIN users manager_profile ON manager_profile.id = manager_order.manager_id AND manager_profile.delete_time IS NULL), '') AS manager_name,
 			COALESCE(users.college, '') AS college_name,
 			comp_directories.status AS status
 		`).
@@ -155,7 +163,7 @@ func GetWorkAuditStudentList(c *gin.Context) {
 	}
 
 	var comp models.CompDirectory
-	if err := database.DB.WithContext(c.Request.Context()).Select("id", "manager_id", "college_id").Where("id = ?", req.CompID).First(&comp).Error; err != nil {
+	if err := database.DB.WithContext(c.Request.Context()).Select("id", "manager_id", "manager_ids", "college_id").Where("id = ?", req.CompID).First(&comp).Error; err != nil {
 		utils.NotFound(c, "赛事不存在")
 		return
 	}

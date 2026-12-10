@@ -117,7 +117,7 @@ func TestUpdateCompetition_AssignLevelBeforeManager(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"comp_code"}).AddRow("G2026003"))
 	mock.ExpectExec("UPDATE `comp_directories` SET .*comp_code.*comp_level.*manager_id").
 		WithArgs(nil, "G2026004", "国家级", "新名字", "个人赛", "描述", nil,
-			"教务处", "学院", 2026, sqlmock.AnyArg(), "P2026001", "", 0, 1).
+			"[]", "教务处", "学院", 2026, sqlmock.AnyArg(), "P2026001", "", 0, 1).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 

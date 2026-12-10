@@ -24,6 +24,8 @@ const form = reactive({
     organizer: '',
     undertaker: '',
     manager: '',
+    managers: [],
+    manager_ids: [],
     manager_id: '',
     college: '',
     desc: '',
@@ -44,6 +46,7 @@ const teacherList = ref([]);
 const managerCurrentPage = ref(1);
 const managerPageSize = ref(10);
 const managerTotal = ref(0);
+const selectedManagerDraft = ref([]);
 
 const searchForm = reactive({
     name: '',
@@ -100,8 +103,15 @@ const loadDetail = async () => {
         form.comp_type = data.comp_type || '';
         form.organizer = data.organizer || '';
         form.undertaker = data.undertaker || '';
-        form.manager = managerInfo.realname || '';
-        form.manager_id = data.manager_id || managerInfo.id || '';
+        form.managers = (data.managers || [managerInfo].filter(manager => manager.id)).map(manager => ({
+            id: manager.id,
+            name: manager.realname,
+            work_id: manager.username,
+            college: manager.college || ''
+        }));
+        form.manager_ids = data.manager_ids || form.managers.map(manager => manager.id);
+        form.manager_id = data.manager_id || managerInfo.id || form.manager_ids[0] || '';
+        form.manager = form.managers.map(manager => manager.name).filter(Boolean).join('、');
         form.college = collegeInfo.name || managerInfo.college || '';
         form.desc = data.desc || '';
         form.year = data.year ? String(data.year) : '';
@@ -149,6 +159,7 @@ const onFilterChange = () => {
 
 const openManagerSelect = () => {
     if (!capabilities.value.can_reassign_manager) return;
+    selectedManagerDraft.value = [...form.managers];
     managerDialogVisible.value = true;
     managerCurrentPage.value = 1;
     // P2-A：数据源为全体教职工（约万人），打开时不自动加载，先输入姓名/工号再查询
@@ -157,14 +168,41 @@ const openManagerSelect = () => {
 };
 
 const selectTeacher = (row) => {
-    form.manager = row.name;
-    form.manager_id = row.id;
-    form.college = row.college || '';
-    managerDialogVisible.value = false;
-    if (row.role_code === 'teacher') {
-        ElMessage.success(`已选择负责人：${row.name}（保存后该教师将自动设为赛事负责人）`);
+    const index = selectedManagerDraft.value.findIndex(manager => Number(manager.id) === Number(row.id));
+    if (index >= 0) {
+        selectedManagerDraft.value.splice(index, 1);
     } else {
-        ElMessage.success(`已选择负责人：${row.name}`);
+        selectedManagerDraft.value.push({
+            id: row.id,
+            name: row.name,
+            work_id: row.work_id,
+            college: row.college || '',
+            role_code: row.role_code
+        });
+    }
+};
+
+const isManagerDraftSelected = (row) => selectedManagerDraft.value.some(manager => Number(manager.id) === Number(row.id));
+
+const confirmManagerSelection = () => {
+    form.managers = [...selectedManagerDraft.value];
+    form.manager_ids = form.managers.map(manager => Number(manager.id));
+    form.manager_id = form.manager_ids[0] || '';
+    form.manager = form.managers.map(manager => manager.name).filter(Boolean).join('、');
+    form.college = form.managers[0]?.college || '';
+    managerDialogVisible.value = false;
+};
+
+const removeManager = (managerId) => {
+    if (form.managers.length <= 1) {
+        ElMessage.warning('至少保留一位赛事负责人');
+        return;
+    }
+    selectedManagerDraft.value = [...form.managers];
+    const index = selectedManagerDraft.value.findIndex(manager => Number(manager.id) === Number(managerId));
+    if (index >= 0) {
+        selectedManagerDraft.value.splice(index, 1);
+        confirmManagerSelection();
     }
 };
 
@@ -206,11 +244,12 @@ const handleSubmit = async (formEl) => {
                 comp_type: form.comp_type,
                 organizer: form.organizer,
                 undertaker: form.undertaker,
-                manager_id: form.manager_id || 0,
+                manager_ids: form.manager_ids,
+                manager_id: form.manager_ids[0] || form.manager_id || 0,
                 college: form.college,
                 desc: form.desc,
                 year: form.year,
-                ...(!form.comp_level || !form.manager_id ? { allow_incomplete: true } : {}),
+                ...(!form.comp_level || !form.manager_ids.length ? { allow_incomplete: true } : {}),
             });
             ElMessage.success('修改成功！');
             router.push({ name: 'CompetitionList' });
@@ -296,6 +335,13 @@ onMounted(async () => {
                         <el-form-item label="赛事负责人" prop="manager">
                             <el-input v-model="form.manager" :disabled="!capabilities.can_reassign_manager" placeholder="请选择赛事负责人" readonly class="manager-input"
                                 @click="openManagerSelect" />
+                            <div v-if="form.managers.length" class="manager-tags">
+                                <el-tag v-for="manager in form.managers" :key="manager.id"
+                                    :closable="capabilities.can_reassign_manager && form.managers.length > 1"
+                                    @close="removeManager(manager.id)">
+                                    {{ manager.name }}<span v-if="manager.work_id">（{{ manager.work_id }}）</span>
+                                </el-tag>
+                            </div>
                         </el-form-item>
                     </el-col>
                     <el-col :span="12">
@@ -352,7 +398,9 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column label="操作" width="100" align="center" fixed="right">
                 <template #default="{ row }">
-                    <el-button type="primary" link @click="selectTeacher(row)">选择</el-button>
+                    <el-button type="primary" link @click="selectTeacher(row)">
+                        {{ isManagerDraftSelected(row) ? '移除' : '添加' }}
+                    </el-button>
                 </template>
             </el-table-column>
             <template #empty>
@@ -363,6 +411,13 @@ onMounted(async () => {
             <el-pagination v-model:current-page="managerCurrentPage" v-model:page-size="managerPageSize"
                 :page-sizes="[10, 20, 30]" layout="total, sizes, prev, pager, next, jumper" :total="managerTotal"
                 @size-change="handleManagerSizeChange" @current-change="handleManagerCurrentChange" />
+        </div>
+        <div class="manager-dialog-footer">
+            <span>已选 {{ selectedManagerDraft.length }} 位负责人</span>
+            <div>
+                <el-button @click="managerDialogVisible = false">取消</el-button>
+                <el-button type="primary" @click="confirmManagerSelection">确定</el-button>
+            </div>
         </div>
     </el-dialog>
 </template>
@@ -401,5 +456,19 @@ onMounted(async () => {
     margin-top: 12px;
     display: flex;
     justify-content: flex-end;
+}
+
+.manager-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.manager-dialog-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 12px;
 }
 </style>

@@ -28,6 +28,8 @@ const form = reactive({
     location: '',
     organizer: '',
     manager: '',
+    managers: [],
+    manager_ids: [],
     manager_id: '',
     college: '',
     description: '',
@@ -57,6 +59,7 @@ const teacherList = ref([]);             // 教师列表数据
 const managerCurrentPage = ref(1);       // 当前页
 const managerPageSize = ref(10);         // 每页大小
 const managerTotal = ref(0);             // 总数
+const selectedManagerDraft = ref([]);
 
 // 搜索表单
 const searchForm = reactive({
@@ -114,8 +117,16 @@ const loadDeclareDetail = async (id) => {
             form.organizer = data.organizer;
             form.undertaker = data.undertaker;
             form.college = data.college_id; // 存储学院 ID
-            form.manager = data.manager?.realname || ''; // 显示负责人名称
-            form.manager_id = data.manager_id; // 存储负责人 ID
+            form.managers = (data.managers?.length ? data.managers : [data.manager].filter(manager => manager?.id)).map(manager => ({
+                id: manager.id,
+                name: manager.realname || manager.name || '',
+                work_id: manager.username || manager.work_id || '',
+                college: manager.college || '',
+                role_code: manager.role_code || ''
+            }));
+            form.manager_ids = data.manager_ids?.length ? [...data.manager_ids] : form.managers.map(manager => manager.id);
+            form.manager_id = data.manager_id || form.manager_ids[0] || '';
+            form.manager = form.managers.map(manager => manager.name).filter(Boolean).join('、');
             // 将年份转换为 Date 对象给日期选择器使用
             form.comp_date = new Date(data.year, 0, 1);
             form.description = data.desc;
@@ -182,7 +193,8 @@ const handleSave = async (formEl) => {
                     organizer: form.organizer,
                     undertaker: form.undertaker,
                     college_id: form.college,
-                    manager_id: form.manager_id,
+                    manager_ids: form.manager_ids,
+                    manager_id: form.manager_ids[0] || form.manager_id,
                     year: year,
                     desc: form.description,
                     attachment_path: fileAttachmentsToJSON(uploadedFiles || form.attachments)
@@ -221,6 +233,7 @@ const downloadDeclareFile = (url) => api.openAttachment(url);
 
 // 打开负责人选择弹窗
 const openManagerSelect = () => {
+    selectedManagerDraft.value = [...form.managers];
     managerDialogVisible.value = true;
     managerCurrentPage.value = 1;
     // P2-A：数据源为全体教职工（约万人），打开时不自动加载，先输入姓名/工号再查询
@@ -283,16 +296,43 @@ const resetSearch = () => {
     getManagerList();
 };
 
-// 确认选择某位教师
+// 在草稿选择中添加或移除负责人，确认后再写入表单。
 const selectTeacher = (row) => {
-    form.manager = row.name; // 回填姓名
-    form.manager_id = row.id; // 保存负责人ID
-    managerDialogVisible.value = false; // 关闭弹窗
-    if (row.role_code === 'teacher') {
-        ElMessage.success(`已选择负责人：${row.name}（提交后该教师将自动设为赛事负责人）`);
+    const index = selectedManagerDraft.value.findIndex(manager => Number(manager.id) === Number(row.id));
+    if (index >= 0) {
+        selectedManagerDraft.value.splice(index, 1);
     } else {
-        ElMessage.success(`已选择负责人：${row.name}`);
+        selectedManagerDraft.value.push({
+            id: row.id,
+            name: row.name,
+            work_id: row.work_id,
+            college: row.college || '',
+            role_code: row.role_code
+        });
     }
+};
+
+const isManagerSelected = (row) => selectedManagerDraft.value.some(manager => Number(manager.id) === Number(row.id));
+
+const removeManagerDraft = (managerId) => {
+    selectedManagerDraft.value = selectedManagerDraft.value.filter(manager => Number(manager.id) !== Number(managerId));
+};
+
+const removeManager = (managerId) => {
+    const index = form.managers.findIndex(manager => Number(manager.id) === Number(managerId));
+    if (index >= 0) form.managers.splice(index, 1);
+    form.manager_ids = form.managers.map(manager => Number(manager.id));
+    form.manager_id = form.manager_ids[0] || '';
+    form.manager = form.managers.map(manager => manager.name).filter(Boolean).join('、');
+};
+
+const confirmManagerSelection = () => {
+    form.managers = [...selectedManagerDraft.value];
+    form.manager_ids = form.managers.map(manager => Number(manager.id));
+    form.manager_id = form.manager_ids[0] || '';
+    form.manager = form.managers.map(manager => manager.name).filter(Boolean).join('、');
+    managerDialogVisible.value = false;
+    formRef.value?.validateField('manager');
 };
 </script>
 
@@ -354,6 +394,13 @@ const selectTeacher = (row) => {
                             <el-form-item label="赛事负责人" prop="manager">
                                 <el-input v-model="form.manager" placeholder="请选择赛事负责人" readonly
                                     class="manager-input" :disabled="isReadOnly" @click="!isReadOnly && openManagerSelect()" />
+                                <div v-if="form.managers.length" class="manager-tags">
+                                    <el-tag v-for="manager in form.managers" :key="manager.id" :closable="!isReadOnly"
+                                        @close="removeManager(manager.id)">
+                                        {{ manager.name }}<span v-if="manager.work_id">（{{ manager.work_id }}）</span>
+                                    </el-tag>
+                                    <span class="primary-manager-hint">首位为主要负责人</span>
+                                </div>
                             </el-form-item>
                         </el-col>
                         <el-col :span="10">
@@ -400,6 +447,14 @@ const selectTeacher = (row) => {
     </div>
     <!-- 负责人选择弹窗 -->
     <el-dialog v-model="managerDialogVisible" title="选择赛事负责人" width="800px" aligin-center append-to-body>
+        <div v-if="selectedManagerDraft.length" class="selected-managers">
+            <span>已选负责人：</span>
+            <el-tag v-for="manager in selectedManagerDraft" :key="manager.id" closable
+                @close="removeManagerDraft(manager.id)">
+                {{ manager.name }}<span v-if="manager.work_id">（{{ manager.work_id }}）</span>
+            </el-tag>
+            <span class="primary-manager-hint">首位为主要负责人</span>
+        </div>
         <div class="search-bar">
             <el-form :inline="true" :model="searchForm" class="search-form-inline">
                 <el-form-item label="姓名">
@@ -436,7 +491,9 @@ const selectTeacher = (row) => {
             </el-table-column>
             <el-table-column label="操作" width="100" align="center" fixed="right">
                 <template #default="{ row }">
-                    <el-button type="primary" link @click="selectTeacher(row)">选择</el-button>
+                    <el-button type="primary" link @click="selectTeacher(row)">
+                        {{ isManagerSelected(row) ? '移除' : '添加' }}
+                    </el-button>
                 </template>
             </el-table-column>
             <template #empty>
@@ -448,6 +505,10 @@ const selectTeacher = (row) => {
                 :page-sizes="[10, 20, 30]" layout="total, sizes, prev, pager, next, jumper" :total="managerTotal"
                 @size-change="handleManagerSizeChange" @current-change="handleManagerCurrentChange" />
         </div>
+        <template #footer>
+            <el-button @click="managerDialogVisible = false">取消</el-button>
+            <el-button type="primary" @click="confirmManagerSelection">确定选择</el-button>
+        </template>
     </el-dialog>
 </template>
 
@@ -544,6 +605,23 @@ const selectTeacher = (row) => {
     justify-content: flex-end;
     padding: 15px 0;
     border-top: 1px solid #eee;
+}
+
+.manager-tags,
+.selected-managers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.selected-managers {
+    margin-bottom: 14px;
+}
+
+.primary-manager-hint {
+    color: var(--el-text-color-secondary);
+    font-size: 13px;
 }
 
 // 赛事负责人输入框样式

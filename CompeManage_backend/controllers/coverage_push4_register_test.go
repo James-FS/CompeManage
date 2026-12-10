@@ -202,8 +202,8 @@ func TestGetWorkAuditStudentList_SuccessWithKeyword(t *testing.T) {
 	defer mock.ExpectationsWereMet()
 
 	// 赛事存在
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 1, 1))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 1, []byte(`[1]`), 1))
 	// count
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
@@ -227,8 +227,8 @@ func TestGetWorkAuditStudentList_SuccessEmpty(t *testing.T) {
 	mock := setupRegDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 1, 1))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 1, []byte(`[1]`), 1))
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectQuery("SELECT .* FROM `registers`").
@@ -272,7 +272,7 @@ func TestGetWorkAuditStudentList_CompNotFound(t *testing.T) {
 	mock := setupRegDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
 		WillReturnError(fmt.Errorf("record not found"))
 
 	_, w, c := buildGET("/api/reg/work/audit/student/list?comp_id=999")
@@ -287,8 +287,8 @@ func TestGetWorkAuditStudentList_Unauthorized(t *testing.T) {
 	mock := setupRegDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 1, 1))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 1, []byte(`[1]`), 1))
 
 	_, w, c := buildGET("/api/reg/work/audit/student/list?comp_id=1")
 	GetWorkAuditStudentList(c)
@@ -302,8 +302,8 @@ func TestGetWorkAuditStudentList_CollegeAdminForbidden(t *testing.T) {
 	mock := setupRegDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 99, 7))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 99, []byte(`[99]`), 7))
 
 	managedCollegeID := uint(3)
 	_, w, c := buildGET("/api/reg/work/audit/student/list?comp_id=1")
@@ -321,8 +321,8 @@ func TestGetWorkAuditStudentList_CountError(t *testing.T) {
 	mock := setupRegDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 1, 1))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 1, []byte(`[1]`), 1))
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `registers`").
 		WillReturnError(fmt.Errorf("db error"))
 
@@ -340,8 +340,8 @@ func TestGetWorkAuditStudentList_DefaultPaging(t *testing.T) {
 	mock := setupRegDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 1, 1))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 1, []byte(`[1]`), 1))
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectQuery("SELECT .* FROM `registers`").

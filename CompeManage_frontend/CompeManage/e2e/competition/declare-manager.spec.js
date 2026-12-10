@@ -1,7 +1,7 @@
 import { test, expect } from 'playwright-test-coverage'
 
 // competition/declare.vue 定向覆盖：
-// 负责人选择弹窗链路（不自动加载/搜索/分页/重置/教师分支）、附件选择与移除、
+// 多负责人选择弹窗链路（不自动加载/搜索/分页/确认与顺序）、附件选择与移除、
 // 提交校验与成功跳转、保存失败、列表失败分支
 
 async function setup(page, opts = {}) {
@@ -60,7 +60,7 @@ async function toast(page, text) {
   await expect(page.locator('.el-message').filter({ hasText: text }).first()).toBeVisible()
 }
 
-test('负责人弹窗：不自动加载、搜索、选择教师分支', async ({ page }) => {
+test('负责人弹窗：不自动加载、搜索、多选并按选择顺序回填', async ({ page }) => {
   const state = await setup(page)
   await page.getByPlaceholder('请选择赛事负责人').click()
   const dialog = page.locator('.el-dialog')
@@ -73,10 +73,13 @@ test('负责人弹窗：不自动加载、搜索、选择教师分支', async ({
   await expect.poll(() => state.managerUrls.some((u) => u.includes('name=何')), { timeout: 8000 }).toBe(true)
   await expect(dialog.locator('.el-table__body tr')).toHaveCount(2)
 
-  // 选教师行 → 分支 toast
-  await dialog.locator('.el-table__body tr').first().getByRole('button', { name: '选择' }).click()
-  await toast(page, '已选择负责人：何老师')
-  await expect(page.getByPlaceholder('请选择赛事负责人')).toHaveValue('何老师')
+  // 添加第一位和第二位负责人；列表选择顺序就是负责人顺序。
+  await dialog.locator('.el-table__body tr').nth(0).getByRole('button', { name: '添加' }).click()
+  await expect(dialog.locator('.selected-managers')).toContainText('何老师')
+  await dialog.locator('.el-table__body tr').nth(1).getByRole('button', { name: '添加' }).click()
+  await expect(dialog.locator('.selected-managers')).toContainText('钱老师')
+  await dialog.getByRole('button', { name: '确定选择' }).click()
+  await expect(page.getByPlaceholder('请选择赛事负责人')).toHaveValue('何老师、钱老师')
 })
 
 test('列表翻页请求参数', async ({ page }) => {
@@ -132,9 +135,37 @@ test('提交校验与成功跳转、保存失败', async ({ page }) => {
   const dialog = page.locator('.el-dialog')
   await dialog.getByPlaceholder('输入姓名').fill('何')
   await expect.poll(() => dialog.locator('.el-table__body tr').count()).toBe(2)
-  await dialog.locator('.el-table__body tr').first().getByRole('button', { name: '选择' }).click()
+  await dialog.locator('.el-table__body tr').first().getByRole('button', { name: '添加' }).click()
+  await dialog.getByRole('button', { name: '确定选择' }).click()
   await page.getByRole('button', { name: /保存/ }).click()
   await expect.poll(() => state.created).toBeTruthy()
   expect(state.created.comp_name).toBe('申报测试赛事')
+  expect(state.created.manager_ids).toEqual([65089])
+  expect(state.created.manager_id).toBe(65089)
   await page.waitForURL(/competition\/audit/)
+})
+
+test('保存申报时传递全部负责人及所选顺序', async ({ page }) => {
+  const state = await setup(page)
+  await page.getByPlaceholder('请输入赛事名称').fill('多负责人申报测试')
+  await page.locator('.el-select').filter({ hasText: '请选择级别' }).click()
+  await page.getByRole('option', { name: /校级/ }).click()
+  await page.locator('.el-select').filter({ hasText: '请选择类型' }).click()
+  await page.getByRole('option', { name: /学科/ }).first().click()
+  await page.locator('.el-select').filter({ hasText: '请选择所属单位' }).click()
+  await page.getByRole('option', { name: '计算机学院' }).click()
+  await page.getByPlaceholder('请填写主办单位').fill('主办单位')
+  await page.getByPlaceholder('请填写承办单位').fill('承办单位')
+
+  await page.getByPlaceholder('请选择赛事负责人').click()
+  const dialog = page.locator('.el-dialog')
+  await dialog.getByPlaceholder('输入姓名').fill('何')
+  await dialog.locator('.el-table__body tr').nth(0).getByRole('button', { name: '添加' }).click()
+  await dialog.locator('.el-table__body tr').nth(1).getByRole('button', { name: '添加' }).click()
+  await dialog.getByRole('button', { name: '确定选择' }).click()
+  await page.getByRole('button', { name: /保存/ }).click()
+
+  await expect.poll(() => state.created).toBeTruthy()
+  expect(state.created.manager_ids).toEqual([65089, 65090])
+  expect(state.created.manager_id).toBe(65089)
 })

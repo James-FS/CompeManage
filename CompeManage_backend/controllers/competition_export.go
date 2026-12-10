@@ -125,7 +125,14 @@ func writeCompetitionDirectory(workbook *excelize.File, query *gorm.DB) (int, er
 	rows, err := query.Joins("LEFT JOIN users export_manager ON export_manager.id = comp_directories.manager_id AND export_manager.delete_time IS NULL").
 		Select(`COALESCE(comp_directories.comp_code, ''), COALESCE(comp_directories.comp_name, ''),
 			COALESCE(comp_directories.comp_level, ''), COALESCE(comp_directories.organizer, ''),
-			COALESCE(comp_directories.undertaker, ''), COALESCE(export_manager.realname, ''),
+			COALESCE(comp_directories.undertaker, ''),
+			COALESCE((SELECT GROUP_CONCAT(manager_profile.realname ORDER BY manager_order.ordinal SEPARATOR '、')
+				FROM JSON_TABLE(
+					CASE WHEN comp_directories.manager_ids IS NULL OR JSON_LENGTH(comp_directories.manager_ids) = 0
+						THEN JSON_ARRAY(comp_directories.manager_id) ELSE comp_directories.manager_ids END,
+					'$[*]' COLUMNS(manager_id BIGINT PATH '$', ordinal FOR ORDINALITY)
+				) manager_order
+				JOIN users manager_profile ON manager_profile.id = manager_order.manager_id AND manager_profile.delete_time IS NULL), ''),
 			COALESCE(export_manager.college, ''), COALESCE(comp_directories.project_source, ''), COALESCE(comp_directories.status, 0)`).
 		Order("comp_directories.create_time DESC, comp_directories.id DESC").Rows()
 	if err != nil {

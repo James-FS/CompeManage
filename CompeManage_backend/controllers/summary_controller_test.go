@@ -185,6 +185,10 @@ func TestGetSummaryDetail_Success_NoSummary(t *testing.T) {
 	// checkUserIsAdmin → count=1 (admin)
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `user_roles`").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	// Populate manager profiles only after the access check succeeds.
+	mock.ExpectQuery("SELECT .* FROM `users`.*id IN").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "username", "realname", "college"}).
+			AddRow(1, "T001", "管理员", "计算机学院"))
 
 	// Where("comp_id = ?").First(&summary) → not found
 	mock.ExpectQuery("SELECT \\* FROM `summaries` .+ comp_id").

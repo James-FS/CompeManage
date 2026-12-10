@@ -97,6 +97,40 @@ func TestCreateDeclare_Success(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "创建成功")
 }
 
+func TestCreateDeclare_MultipleManagers(t *testing.T) {
+	mock := setupDeclareDBMock(t)
+	defer mock.ExpectationsWereMet()
+
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `comp_declarations`").WillReturnResult(sqlmock.NewResult(1, 1))
+	for _, managerID := range []uint{1, 2} {
+		mock.ExpectQuery("SELECT .* FROM `user_roles`").
+			WillReturnRows(sqlmock.NewRows([]string{"user_id", "role_id"}).AddRow(managerID, 3))
+		mock.ExpectQuery("SELECT .* FROM `roles`").
+			WillReturnRows(sqlmock.NewRows([]string{"id", "role_code"}).AddRow(3, "competition_manager"))
+	}
+	mock.ExpectCommit()
+
+	body := DeclareCreateReq{
+		CompName:   "多负责人赛事",
+		CompLevel:  "校级",
+		CompType:   "学科竞赛",
+		Organizer:  "教务处",
+		Undertaker: "计算机学院",
+		CollegeID:  1,
+		ManagerIDs: []uint{1, 2},
+		ManagerID:  1,
+		Year:       2026,
+	}
+	_, w, c := buildAuthPOSTJSON(body)
+	c.Set("user_id", uint(10))
+	CreateDeclare(c)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"manager_ids":[1,2]`)
+	assert.Contains(t, w.Body.String(), `"manager_id":1`)
+}
+
 func TestCreateDeclare_DBError(t *testing.T) {
 	mock := setupDeclareDBMock(t)
 	defer mock.ExpectationsWereMet()
@@ -191,18 +225,20 @@ func TestGetDeclareDetail_Success(t *testing.T) {
 
 	now := time.Now()
 	mock.ExpectQuery("SELECT .* FROM `comp_declarations`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_name", "declare_status", "college_id", "manager_id", "created_by", "create_time", "update_time"}).
-			AddRow(1, "测试赛事", 0, 1, 1, 1, now, now))
-	// Preload: CollegeInfo, Manager, Declarer, Auditor
+		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_name", "declare_status", "college_id", "manager_id", "manager_ids", "created_by", "create_time", "update_time"}).
+			AddRow(1, "测试赛事", 0, 1, 1, []byte(`[1,2]`), 1, now, now))
+	// Preload: CollegeInfo, Manager, Declarer. Auditor is nil here, so GORM
+	// skips that preload query. The final users query populates all managers.
 	mock.ExpectQuery("SELECT .* FROM `colleges`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow(1, "计算机学院"))
 	mock.ExpectQuery("SELECT .* FROM `users`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "realname"}).AddRow(1, "管理员"))
 	mock.ExpectQuery("SELECT .* FROM `users`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "realname"}).AddRow(1, "申报人"))
-	// Auditor 可能为空
+	// Populate all declaration managers for the response.
 	mock.ExpectQuery("SELECT .* FROM `users`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "realname"}))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "username", "realname", "college"}).
+			AddRow(1, "T001", "管理员", "计算机学院").AddRow(2, "T002", "负责人二", "数学学院"))
 
 	_, w, c := buildGET("/api/declare/detail/1")
 	c.Params = []gin.Param{{Key: "id", Value: "1"}}
@@ -210,6 +246,8 @@ func TestGetDeclareDetail_Success(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "查询成功")
+	assert.Contains(t, w.Body.String(), `"manager_ids":[1,2]`)
+	assert.Contains(t, w.Body.String(), `"realname":"负责人二"`)
 }
 
 // ===================== UpdateDeclare =====================
@@ -294,6 +332,32 @@ func TestUpdateDeclare_Success_Draft(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "更新成功")
+}
+
+func TestUpdateDeclare_AddCoManager(t *testing.T) {
+	mock := setupDeclareDBMock(t)
+	defer mock.ExpectationsWereMet()
+
+	mock.ExpectQuery("SELECT .* FROM `comp_declarations`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "declare_status", "manager_id", "manager_ids"}).
+			AddRow(1, 0, 3, []byte(`[3]`)))
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `comp_declarations`").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectQuery("SELECT .* FROM `user_roles`").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "role_id"}).AddRow(4, 5))
+	mock.ExpectQuery("SELECT .* FROM `roles`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "role_code"}).AddRow(5, "competition_manager"))
+	mock.ExpectCommit()
+
+	body := map[string]interface{}{"manager_ids": []uint{3, 4}, "manager_id": 3}
+	_, w, c := buildAuthPOSTJSON(body)
+	c.Params = []gin.Param{{Key: "id", Value: "1"}}
+	UpdateDeclare(c)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"manager_ids":[3,4]`)
+	assert.Contains(t, w.Body.String(), `"manager_id":3`)
 }
 
 func TestUpdateDeclare_Success_Rejected(t *testing.T) {
@@ -757,6 +821,31 @@ func TestAuditDeclare_Reject_Success(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "申报审核拒绝")
+}
+
+func TestAuditDeclare_Approve_PreservesMultipleManagers(t *testing.T) {
+	mock := setupDeclareDBMock(t)
+	defer mock.ExpectationsWereMet()
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `comp_declarations`.*FOR UPDATE").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_name", "declare_status", "college_id", "manager_id", "manager_ids", "comp_level", "year", "created_by"}).
+			AddRow(1, "多负责人赛事", 1, 2, 3, []byte(`[3,4]`), "校级", 2026, 10))
+	mock.ExpectQuery("SELECT .* FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"comp_code"}))
+	mock.ExpectExec("INSERT INTO `comp_directories`.*manager_ids").
+		WillReturnResult(sqlmock.NewResult(9, 1))
+	mock.ExpectExec("UPDATE `comp_declarations`").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	body := map[string]interface{}{"declare_id": 1, "audit_status": 2}
+	_, w, c := buildAuthPOSTJSON(body)
+	c.Set("user_id", uint(20))
+	AuditDeclare(c)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "申报审核通过")
 }
 
 // ===================== GetAllDeclares =====================

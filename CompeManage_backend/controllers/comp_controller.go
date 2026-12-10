@@ -179,6 +179,10 @@ func GetCompetitionList(c *gin.Context) {
 		utils.InternalServerError(c, "查询数据失败", err)
 		return
 	}
+	if err := populateCompetitionManagers(database.DB.WithContext(ctx), list); err != nil {
+		utils.InternalServerError(c, "查询赛事负责人失败", err)
+		return
+	}
 	responseData := gin.H{
 		"list":  list,
 		"total": total,
@@ -200,7 +204,8 @@ func competitionDirectoryQuery(c *gin.Context, req CompListReq) (*gorm.DB, bool)
 	}
 
 	if req.Manager != "" {
-		query = query.Where("manager_id IN (SELECT id FROM users WHERE realname LIKE ?)", "%"+req.Manager+"%")
+		query = query.Where(`EXISTS (SELECT 1 FROM users manager_filter WHERE manager_filter.delete_time IS NULL
+			AND manager_filter.realname LIKE ? AND `+competitionManagerMatch("comp_directories", "manager_filter.id")+")", "%"+req.Manager+"%")
 	}
 
 	if req.Status != "" && req.Status != "all" {
@@ -222,7 +227,7 @@ func competitionDirectoryQuery(c *gin.Context, req CompListReq) (*gorm.DB, bool)
 		// 2026-11-30 回退：按赛事负责人所属单位（manager.college）过滤（老师确认归属口径）。
 		// 赛事归属 = 负责人所属单位，不是承办学院（college_id）。
 		query = query.Where(`EXISTS (SELECT 1 FROM users unit_manager
-			WHERE unit_manager.id = comp_directories.manager_id AND unit_manager.delete_time IS NULL AND unit_manager.college = ?)`, req.College)
+			WHERE unit_manager.delete_time IS NULL AND unit_manager.college = ? AND `+competitionManagerMatch("comp_directories", "unit_manager.id")+")", req.College)
 	}
 
 	if req.Year != "" {
@@ -255,7 +260,8 @@ type CreateCompetitionReq struct {
 	CompType   string `json:"comp_type"`
 	Organizer  string `json:"organizer"`
 	Undertaker string `json:"undertaker"`
-	ManagerID  uint   `json:"manager_id" binding:"required"`
+	ManagerIDs []uint `json:"manager_ids"`
+	ManagerID  uint   `json:"manager_id"`
 	College    string `json:"college"`
 	Desc       string `json:"desc"`
 	Year       string `json:"year"`
@@ -341,6 +347,11 @@ func CreateCompetition(c *gin.Context) {
 		utils.BadRequest(c, "所属年份须为1000至9999的4位数字")
 		return
 	}
+	managerIDs, managerErr := normalizeCompetitionManagerIDs(req.ManagerIDs, req.ManagerID, false)
+	if managerErr != nil {
+		respondCompetitionMutationError(c, "创建失败", managerErr)
+		return
+	}
 
 	var created models.CompDirectory
 	var promotions []RolePromotion
@@ -350,13 +361,14 @@ func CreateCompetition(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		manager, err := findCompetitionManager(c, tx, req.ManagerID)
+		managers, err := validateCompetitionManagerIDs(c, tx, managerIDs)
 		if err != nil {
 			return err
 		}
+		primaryManagerID := managerIDs[0]
 		var collegeID *uint
 		if _, scoped := c.Get("role_code"); scoped {
-			collegeID, err = resolveUnitCollegeID(tx, manager.College)
+			collegeID, err = resolveUnitCollegeID(tx, managers[0].College)
 		} else {
 			collegeID, err = resolveCollegeIDByName(tx, req.College)
 		}
@@ -375,7 +387,8 @@ func CreateCompetition(c *gin.Context) {
 			CompType:      req.CompType,
 			Organizer:     req.Organizer,
 			Undertaker:    req.Undertaker,
-			ManagerID:     req.ManagerID,
+			ManagerIDs:    managerIDs,
+			ManagerID:     primaryManagerID,
 			CollegeID:     collegeID,
 			Year:          year,
 			Desc:          req.Desc,
@@ -390,16 +403,9 @@ func CreateCompetition(c *gin.Context) {
 
 		// 选中的负责人若为教师，自动提升为赛事负责人（与赛事创建同事务）。
 		// 该接口仅 school_admin 持有 comp:create，无越权提升风险。
-		oldRoleID, newRoleID, promoteErr := promoteCompetitionManagerIfTeacher(tx, req.ManagerID)
-		if promoteErr != nil {
-			return promoteErr
-		}
-		if oldRoleID != 0 {
-			promotions = append(promotions, RolePromotion{
-				UserID:    req.ManagerID,
-				OldRoleID: oldRoleID,
-				NewRoleID: newRoleID,
-			})
+		promotions, err = promoteCompetitionManagers(tx, managerIDs)
+		if err != nil {
+			return err
 		}
 
 		created = compDir
@@ -411,6 +417,12 @@ func CreateCompetition(c *gin.Context) {
 		return
 	}
 	clearCompListCache(c.Request.Context())
+	createdList := []models.CompDirectory{created}
+	if err := populateCompetitionManagers(database.DB.WithContext(c.Request.Context()), createdList); err != nil {
+		utils.InternalServerError(c, "查询赛事负责人失败", err)
+		return
+	}
+	created = createdList[0]
 	sourceID := created.ID
 	finalizeRolePromotions(c, promotions, auditReasonCompetition, &sourceID)
 	utils.SuccessWithMessage(c, "创建成功", gin.H{
@@ -435,6 +447,7 @@ func BatchImportCompetition(c *gin.Context) {
 	}
 
 	years := make([]int, len(req.Items))
+	managerIDsByItem := make([][]uint, len(req.Items))
 	defaultYear := time.Now().Year()
 	for i := range req.Items {
 		item := &req.Items[i]
@@ -443,10 +456,14 @@ func BatchImportCompetition(c *gin.Context) {
 			utils.BadRequest(c, fmt.Sprintf("第%d项赛事名称不能为空", i+1))
 			return
 		}
-		if item.ManagerID == 0 && !req.AllowIncomplete {
+		managerIDs, managerErr := normalizeCompetitionManagerIDs(item.ManagerIDs, item.ManagerID, req.AllowIncomplete)
+		if managerErr != nil {
 			utils.BadRequest(c, fmt.Sprintf("第%d项(%s)缺少赛事负责人", i+1, item.CompName))
 			return
 		}
+		managerIDsByItem[i] = managerIDs
+		item.ManagerIDs = managerIDs
+		item.ManagerID = primaryCompetitionManagerID(managerIDs)
 		item.CompLevel = strings.TrimSpace(item.CompLevel)
 		year, valid := resolveCompetitionYear(item.Year, defaultYear)
 		if !valid {
@@ -475,15 +492,14 @@ func BatchImportCompetition(c *gin.Context) {
 		if managerValidationEnabled {
 			managerIDs := make([]uint, 0, len(req.Items))
 			seenManagerIDs := make(map[uint]struct{}, len(req.Items))
-			for _, item := range req.Items {
-				if item.ManagerID == 0 {
-					continue
+			for _, itemIDs := range managerIDsByItem {
+				for _, managerID := range itemIDs {
+					if _, exists := seenManagerIDs[managerID]; exists {
+						continue
+					}
+					seenManagerIDs[managerID] = struct{}{}
+					managerIDs = append(managerIDs, managerID)
 				}
-				if _, exists := seenManagerIDs[item.ManagerID]; exists {
-					continue
-				}
-				seenManagerIDs[item.ManagerID] = struct{}{}
-				managerIDs = append(managerIDs, item.ManagerID)
 			}
 
 			if len(managerIDs) > 0 {
@@ -501,8 +517,9 @@ func BatchImportCompetition(c *gin.Context) {
 		}
 
 		unitFor := func(item CreateCompetitionReq) string {
+			managerID := primaryCompetitionManagerID(item.ManagerIDs)
 			if managerValidationEnabled {
-				return strings.TrimSpace(managerByID[item.ManagerID].College)
+				return strings.TrimSpace(managerByID[managerID].College)
 			}
 			return strings.TrimSpace(item.College)
 		}
@@ -542,13 +559,15 @@ func BatchImportCompetition(c *gin.Context) {
 				}
 			}
 
-			if managerValidationEnabled && item.ManagerID != 0 {
-				manager, exists := managerByID[item.ManagerID]
-				if !exists {
-					return fmt.Errorf("第%d项: %w：用户不存在或不具备负责人资格", i+1, errInvalidCompetitionManager)
-				}
-				if len(manager.Roles) != 1 {
-					return fmt.Errorf("第%d项: %w：角色配置异常", i+1, errInvalidCompetitionManager)
+			if managerValidationEnabled {
+				for _, managerID := range managerIDsByItem[i] {
+					manager, exists := managerByID[managerID]
+					if !exists {
+						return fmt.Errorf("第%d项: %w：用户不存在或不具备负责人资格", i+1, errInvalidCompetitionManager)
+					}
+					if len(manager.Roles) != 1 {
+						return fmt.Errorf("第%d项: %w：角色配置异常", i+1, errInvalidCompetitionManager)
+					}
 				}
 			}
 
@@ -579,6 +598,7 @@ func BatchImportCompetition(c *gin.Context) {
 			for _, i := range codeGroups[base] {
 				sequence++
 				item := req.Items[i]
+				managerIDs := managerIDsByItem[i]
 				compDirs[i] = models.CompDirectory{
 					CompCode:      fmt.Sprintf("%s%03d", base, sequence),
 					CompName:      item.CompName,
@@ -586,7 +606,8 @@ func BatchImportCompetition(c *gin.Context) {
 					CompType:      item.CompType,
 					Organizer:     item.Organizer,
 					Undertaker:    item.Undertaker,
-					ManagerID:     item.ManagerID,
+					ManagerIDs:    managerIDs,
+					ManagerID:     primaryCompetitionManagerID(managerIDs),
 					CollegeID:     collegeIDs[i],
 					CreatedBy:     createdBy,
 					ProjectOrigin: origin,
@@ -599,8 +620,8 @@ func BatchImportCompetition(c *gin.Context) {
 
 		for start := 0; start < len(compDirs); {
 			end := start + 1
-			managerMissing := compDirs[start].ManagerID == 0
-			for end < len(compDirs) && (compDirs[end].ManagerID == 0) == managerMissing {
+			managerMissing := len(compDirs[start].ManagerIDs) == 0
+			for end < len(compDirs) && (len(compDirs[end].ManagerIDs) == 0) == managerMissing {
 				end++
 			}
 			insert := tx
@@ -616,21 +637,23 @@ func BatchImportCompetition(c *gin.Context) {
 		}
 
 		// 同一批导入中同一负责人只提升一次；教师自动提升为赛事负责人。
-		for _, item := range req.Items {
-			if item.ManagerID == 0 || processedManagers[item.ManagerID] {
-				continue
-			}
-			processedManagers[item.ManagerID] = true
-			oldRoleID, newRoleID, promoteErr := promoteCompetitionManagerIfTeacher(tx, item.ManagerID)
-			if promoteErr != nil {
-				return promoteErr
-			}
-			if oldRoleID != 0 {
-				promotions = append(promotions, RolePromotion{
-					UserID:    item.ManagerID,
-					OldRoleID: oldRoleID,
-					NewRoleID: newRoleID,
-				})
+		for _, itemIDs := range managerIDsByItem {
+			for _, managerID := range itemIDs {
+				if processedManagers[managerID] {
+					continue
+				}
+				processedManagers[managerID] = true
+				oldRoleID, newRoleID, promoteErr := promoteCompetitionManagerIfTeacher(tx, managerID)
+				if promoteErr != nil {
+					return promoteErr
+				}
+				if oldRoleID != 0 {
+					promotions = append(promotions, RolePromotion{
+						UserID:    managerID,
+						OldRoleID: oldRoleID,
+						NewRoleID: newRoleID,
+					})
+				}
 			}
 		}
 		return nil
@@ -750,9 +773,9 @@ func GetManagerList(c *gin.Context) {
 	query := competitionManagerCandidates(database.DB.WithContext(c.Request.Context()))
 
 	if req.ManagerOnly {
-		query = query.Where(`EXISTS (SELECT 1 FROM comp_directories cd WHERE cd.manager_id = users.id AND cd.delete_time IS NULL)
-			OR EXISTS (SELECT 1 FROM comp_declarations d WHERE d.manager_id = users.id AND d.delete_time IS NULL)
-			OR EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.delete_time IS NULL WHERE ur.user_id = users.id AND r.role_code = 'competition_manager')`)
+		query = query.Where("EXISTS (SELECT 1 FROM comp_directories cd WHERE cd.delete_time IS NULL AND " + competitionManagerMatch("cd", "users.id") + ") " +
+			"OR EXISTS (SELECT 1 FROM comp_declarations d WHERE d.delete_time IS NULL AND " + declarationManagerMatch("d", "users.id") + ") " +
+			"OR EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.delete_time IS NULL WHERE ur.user_id = users.id AND r.role_code = 'competition_manager')")
 	}
 
 	if req.Name != "" {
@@ -899,17 +922,11 @@ func RestoreCompetition(c *gin.Context) {
 			return errActiveCompetition
 		}
 		// 恢复时重新确认负责人角色，与恢复记录一起提交。
-		oldRoleID, newRoleID, promoteErr := promoteCompetitionManagerIfTeacher(tx, comp.ManagerID)
+		restoredPromotions, promoteErr := promoteCompetitionManagers(tx, competitionManagerIDs(comp))
 		if promoteErr != nil {
 			return promoteErr
 		}
-		if oldRoleID != 0 {
-			promotions = append(promotions, RolePromotion{
-				UserID:    comp.ManagerID,
-				OldRoleID: oldRoleID,
-				NewRoleID: newRoleID,
-			})
-		}
+		promotions = restoredPromotions
 		return nil
 	})
 	switch {
@@ -999,6 +1016,12 @@ func GetCompetitionDetail(c *gin.Context) {
 			return
 		}
 	}
+	compList := []models.CompDirectory{comp}
+	if err := populateCompetitionManagers(database.DB.WithContext(c.Request.Context()), compList); err != nil {
+		utils.InternalServerError(c, "查询赛事负责人失败", err)
+		return
+	}
+	comp = compList[0]
 
 	caps, ok := competitionCapabilities(c, comp)
 	if !ok {
@@ -1015,7 +1038,8 @@ type UpdateCompetitionReq struct {
 	CompType        string `json:"comp_type"`
 	Organizer       string `json:"organizer"`
 	Undertaker      string `json:"undertaker"`
-	ManagerID       uint   `json:"manager_id" binding:"required_unless=AllowIncomplete true"`
+	ManagerIDs      []uint `json:"manager_ids"`
+	ManagerID       uint   `json:"manager_id"`
 	College         string `json:"college"`
 	Desc            string `json:"desc"`
 	Year            string `json:"year"`
@@ -1055,12 +1079,29 @@ func UpdateCompetition(c *gin.Context) {
 		utils.Forbidden(c, "仅校级管理员可以保存待补全赛事")
 		return
 	}
+	managerIDs, managerErr := normalizeCompetitionManagerIDs(req.ManagerIDs, req.ManagerID, req.AllowIncomplete)
+	if managerErr != nil {
+		respondCompetitionMutationError(c, "更新失败", managerErr)
+		return
+	}
+	currentManagerIDs := competitionManagerIDs(comp)
+	if req.ManagerIDs == nil && req.ManagerID == comp.ManagerID {
+		// Old clients only send manager_id. Preserve co-managers when their
+		// primary manager was not changed by that client.
+		managerIDs = currentManagerIDs
+	}
+	managerChanged := !sameCompetitionManagerOrder(managerIDs, currentManagerIDs)
+	if !managerChanged {
+		// Keep the stored order stable when the selected order is unchanged.
+		managerIDs = currentManagerIDs
+	}
+	primaryManagerID := primaryCompetitionManagerID(managerIDs)
+	primaryChanged := primaryManagerID != comp.ManagerID
 	req.CompLevel = strings.TrimSpace(req.CompLevel)
-	if (req.CompLevel == "" && comp.CompLevel != "") || (req.ManagerID == 0 && comp.ManagerID != 0) {
+	if (req.CompLevel == "" && comp.CompLevel != "") || (len(managerIDs) == 0 && len(currentManagerIDs) > 0) {
 		utils.BadRequest(c, "已填写的赛事级别和负责人不能为空")
 		return
 	}
-	managerChanged := req.ManagerID != comp.ManagerID
 	if managerChanged && !canReassign {
 		utils.Forbidden(c, "仅校级管理员可以变更赛事负责人")
 		return
@@ -1091,26 +1132,36 @@ func UpdateCompetition(c *gin.Context) {
 	var promotions []RolePromotion
 	err := database.TransactionWithDeadlockRetry(database.DB.WithContext(c.Request.Context()), func(tx *gorm.DB) error {
 		promotions = nil
-		var collegeID *uint
-		if !scoped {
+		validatedManagers := make([]models.User, 0, len(managerIDs))
+		if canReassign {
 			var err error
-			collegeID, err = resolveCollegeIDByName(tx, req.College)
+			validatedManagers, err = validateCompetitionManagerIDs(c, tx, managerIDs)
 			if err != nil {
 				return err
 			}
-		} else if req.ManagerID != 0 && canReassign {
-			var unit string
-			if managerChanged {
-				manager, err := findCompetitionManager(c, tx, req.ManagerID)
-				if err != nil {
-					return err
+		}
+		var collegeID *uint
+		if canReassign && scoped {
+			collegeID = comp.CollegeID
+			if primaryChanged || (comp.CollegeID == nil && primaryManagerID > 0) {
+				if len(managerIDs) == 0 {
+					collegeID = nil
+				} else {
+					managerByID := make(map[uint]models.User, len(validatedManagers))
+					for _, manager := range validatedManagers {
+						managerByID[manager.ID] = manager
+					}
+					manager := managerByID[primaryManagerID]
+					var err error
+					collegeID, err = resolveUnitCollegeID(tx, manager.College)
+					if err != nil {
+						return err
+					}
 				}
-				unit = manager.College
-			} else if err := tx.Model(&models.User{}).Where("id = ?", req.ManagerID).Pluck("college", &unit).Error; err != nil {
-				return err
 			}
+		} else if !scoped {
 			var err error
-			collegeID, err = resolveUnitCollegeID(tx, unit)
+			collegeID, err = resolveCollegeIDByName(tx, req.College)
 			if err != nil {
 				return err
 			}
@@ -1121,19 +1172,25 @@ func UpdateCompetition(c *gin.Context) {
 			"comp_type":  req.CompType,
 			"organizer":  req.Organizer,
 			"undertaker": req.Undertaker,
-			"manager_id": nil,
 			"college_id": nil,
 			"year":       year,
 			"desc":       req.Desc,
 		}
-		if req.ManagerID != 0 {
-			updates["manager_id"] = req.ManagerID
-		}
 		if collegeID != nil {
 			updates["college_id"] = *collegeID
 		}
-		if !canReassign {
-			delete(updates, "manager_id")
+		if canReassign {
+			managerIDsJSON, err := json.Marshal(managerIDs)
+			if err != nil {
+				return err
+			}
+			updates["manager_ids"] = string(managerIDsJSON)
+			if primaryManagerID == 0 {
+				updates["manager_id"] = nil
+			} else {
+				updates["manager_id"] = primaryManagerID
+			}
+		} else {
 			delete(updates, "college_id")
 		}
 		if strings.HasPrefix(comp.CompCode, pendingCompetitionCodePrefix) && req.CompLevel != "" {
@@ -1148,7 +1205,7 @@ func UpdateCompetition(c *gin.Context) {
 		if scope.IsCollegeAdmin() {
 			update = applyCompetitionScope(update, scope, "comp_directories")
 		}
-		incomplete := comp.CompCode != "" && (comp.CompLevel == "" || comp.ManagerID == 0)
+		incomplete := comp.CompCode != "" && (comp.CompLevel == "" || len(currentManagerIDs) == 0)
 		if incomplete {
 			// A concurrent edit may have completed one of the missing fields.
 			update = update.Where("comp_code = ? AND COALESCE(comp_level, '') = ? AND COALESCE(manager_id, 0) = ?",
@@ -1163,17 +1220,22 @@ func UpdateCompetition(c *gin.Context) {
 		}
 
 		// 仅提升新负责人（若为教师）；原负责人角色保留（不做自动降级）。
-		if managerChanged && req.ManagerID != 0 {
-			oldRoleID, newRoleID, promoteErr := promoteCompetitionManagerIfTeacher(tx, req.ManagerID)
-			if promoteErr != nil {
-				return promoteErr
+		if managerChanged {
+			current := make(map[uint]struct{}, len(currentManagerIDs))
+			for _, id := range currentManagerIDs {
+				current[id] = struct{}{}
 			}
-			if oldRoleID != 0 {
-				promotions = append(promotions, RolePromotion{
-					UserID:    req.ManagerID,
-					OldRoleID: oldRoleID,
-					NewRoleID: newRoleID,
-				})
+			for _, managerID := range managerIDs {
+				if _, existed := current[managerID]; existed {
+					continue
+				}
+				oldRoleID, newRoleID, promoteErr := promoteCompetitionManagerIfTeacher(tx, managerID)
+				if promoteErr != nil {
+					return promoteErr
+				}
+				if oldRoleID != 0 {
+					promotions = append(promotions, RolePromotion{UserID: managerID, OldRoleID: oldRoleID, NewRoleID: newRoleID})
+				}
 			}
 		}
 		return nil

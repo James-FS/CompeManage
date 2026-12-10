@@ -82,6 +82,8 @@ func TestGetSummaryDetail2_WithExpenses(t *testing.T) {
 			AddRow(1, 1, nil, time.Date(2026, 5, 1, 0, 0, 0, 0, time.Local)))
 	mock.ExpectQuery("SELECT .* FROM `users`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "realname", "college"}).AddRow(1, "张负责", "计算机学院"))
+	mock.ExpectQuery("SELECT .* FROM `users`.*id IN").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "username", "realname", "college"}).AddRow(1, "T001", "张负责", "计算机学院"))
 	mock.ExpectQuery("SELECT .* FROM `summaries`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "status", "summary_content", "expenses", "attachments"}).
 			AddRow(1, 1, 1, "圆满举办",
