@@ -61,7 +61,11 @@ func TestStudentTeamAwardSubmissionMySQL(t *testing.T) {
 		return response.Data.AwardID
 	}
 	blank := makeBody("", "", students[1], students[0])
-	blankID := submit(students[0], blank, http.StatusOK)
+	submit(students[0], blank, http.StatusBadRequest)
+	whitespace := makeBody(" \t\n ", "", students[1], students[0])
+	whitespaceResponse := invoke(SubmitStudentAwardSupplement, students[0], "POST", "/api/award/student/supplement", whitespace)
+	require.Equal(t, http.StatusBadRequest, whitespaceResponse.Code, whitespaceResponse.Body.String())
+	require.Contains(t, whitespaceResponse.Body.String(), "请填写获奖项目名称")
 	require.NoError(t, db.First(&comp, comp.ID).Error)
 	require.False(t, comp.AwardTracksEnabled)
 	invalid := makeBody("同名项目", "无效赛道", students[1], students[2])
@@ -79,12 +83,8 @@ func TestStudentTeamAwardSubmissionMySQL(t *testing.T) {
 	var award models.Award
 	require.NoError(t, db.Preload("Members").First(&award, firstID).Error)
 	require.Equal(t, "创新赛道", award.Track)
-	require.Equal(t, uint(0), award.RegID)
+	require.NotZero(t, award.RegID, "a valid first supplement should be associated with its newly created registration")
 	require.Len(t, award.Members, 2)
-	award = models.Award{}
-	require.NoError(t, db.First(&award, blankID).Error)
-	require.Empty(t, award.ProjectName)
-	require.Empty(t, award.Track)
 
 	myList := func(actor models.User, status string) []models.Award {
 		w := invoke(GetStudentMyAwardList, actor, "GET", fmt.Sprintf("/api/award/student/my-awards?comp_id=%d&status=%s", comp.ID, status), nil)
@@ -98,12 +98,12 @@ func TestStudentTeamAwardSubmissionMySQL(t *testing.T) {
 		return response.Data.List
 	}
 	visible := myList(students[1], "draft")
-	require.Len(t, visible, 2)
+	require.Len(t, visible, 1)
 	require.Empty(t, myList(students[4], "draft"))
-	require.NoError(t, db.Model(&models.Award{}).Where("id = ?", blankID).Update("status", "approved").Error)
-	approved := myList(students[1], "approved")
+	require.NoError(t, db.Model(&models.Award{}).Where("id = ?", secondID).Update("status", "approved").Error)
+	approved := myList(students[2], "approved")
 	require.Len(t, approved, 1)
-	require.Equal(t, blankID, approved[0].ID)
+	require.Equal(t, secondID, approved[0].ID)
 
 	require.NoError(t, db.Model(&models.Award{}).Where("id = ?", firstID).Update("status", "rejected").Error)
 	award = models.Award{}

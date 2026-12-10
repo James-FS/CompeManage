@@ -14,7 +14,7 @@ const directory = [
 
 function spreadsheet(entries) {
   const headers = ['序号', '赛事名称', '成员学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', '获奖时间（年/月）', '获奖类别', '获奖等级', '指导教师工号', '备注']
-  const rows = entries.map((entry, i) => [i + 1, entry[0], `00010${i}`, `学生${i}`, '学院甲', '专业甲', '同名项目', '2026-10', '省级', '一等奖', '', ''])
+  const rows = entries.map((entry, i) => [i + 1, entry[0], `00010${i}`, `学生${i}`, '学院甲', '专业甲', entry[1] ?? '同名项目', '2026-10', '省级', '一等奖', '', ''])
   const book = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([headers, ...rows]), '获奖名单')
   return { name: '统一获奖名单.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) }
@@ -44,6 +44,7 @@ async function mockUnified(page, { existing = false } = {}) {
         row.match_status = 'matched'
         row.existing = existing
       }
+      if (!row.project_name?.trim()) row.error = [row.error, '参赛项目名称不能为空'].filter(Boolean).join('；')
       if (commit) row.import_status = row.error ? 'failed' : row.existing ? 'existing' : 'imported'
       return row
     })
@@ -142,6 +143,17 @@ test('修改名称必须重新校验，仅往年有的赛事禁止提交', async
   await expect(page.locator('.preview-table .el-table__body tbody tr')).toHaveCount(1)
 })
 
+test('统一导入空格项目名显示具体失败行且不可导入', async ({ page }) => {
+  await mockUnified(page)
+  await page.goto('/#/award/import-all')
+  await page.locator('input[type=file]').setInputFiles(spreadsheet([['程序设计竞赛', '   ']]))
+  await page.getByRole('button', { name: '查看全部明细', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: /导入数据预览/ })
+  const row = dialog.locator('.preview-table .el-table__body tbody tr').first()
+  await expect(row).toContainText('参赛项目名称不能为空')
+  await expect(page.getByRole('button', { name: '暂无可导入数据', exact: true })).toBeDisabled()
+})
+
 test('同名赛事明细新增行继承已经选定的赛事', async ({ page }) => {
   const submissions = await mockUnified(page)
   await page.goto('/#/award/import-all')
@@ -153,6 +165,7 @@ test('同名赛事明细新增行继承已经选定的赛事', async ({ page }) 
   await summary.getByRole('button', { name: '查看明细', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: /导入数据预览/ })
   await dialog.getByRole('button', { name: '新增一条', exact: true }).click()
+  await dialog.locator('.preview-table .el-table__body tbody tr').last().locator('td').nth(6).locator('input').fill('新增项目')
   await dialog.getByRole('button', { name: '完成编辑', exact: true }).click()
   await page.getByRole('button', { name: '导入可新增的 2 行', exact: true }).click()
   await expect.poll(() => submissions[0]?.map(row => row.comp_id)).toEqual([4, 4])

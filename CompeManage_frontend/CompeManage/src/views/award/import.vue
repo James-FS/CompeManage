@@ -253,7 +253,7 @@ const baseColumns = [
   { key: 'name', label: '学生姓名', width: 120, optional: true },
   { key: 'college', label: '所属单位', width: 220, optional: true },
   { key: 'major', label: '所在专业', width: 200, optional: true },
-  { key: 'project_name', label: '参赛项目名称', width: 230, optional: true },
+  { key: 'project_name', label: '参赛项目名称', width: 230 },
   { key: 'track', label: '赛道名称', width: 160, optional: true },
   { key: 'award_month', label: '获奖时间', excelHeader: '获奖时间（年/月）', width: 140 },
   { key: 'award_category', label: '获奖类别', width: 130 },
@@ -743,7 +743,7 @@ watch(() => route.fullPath, () => {
           </div>
         </div>
       </template>
-      <el-alert title="一行填写一项团队获奖。成员学号用逗号或顿号分隔，项目名称和赛道名称可留空。" type="info" :closable="false" />
+      <el-alert title="一行填写一项团队获奖。成员学号用逗号或顿号分隔，项目名称必填，赛道名称可留空。" type="info" :closable="false" />
       <div v-if="isUnified" class="preview-controls">
         <el-checkbox v-model="onlyErrors" :disabled="loading" @change="currentPage = 1">只看失败行</el-checkbox>
         <el-button :disabled="loading || !filteredRows.some(row => row.error)" @click="exportValidationReport">导出失败名单（{{ filteredRows.filter(row => row.error).length }} 条）</el-button>

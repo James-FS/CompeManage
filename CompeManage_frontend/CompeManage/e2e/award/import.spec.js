@@ -21,7 +21,7 @@ test('Excel解析排除说明、保留学号文本，并可新增和提交', asy
   // 新版 UI：校验失败会自动弹出「校验失败结果」弹窗
   const resultDialog = page.getByRole('dialog', { name: '校验失败结果' })
   await expect(resultDialog).toBeVisible()
-  await expect(resultDialog.getByText('学号不能为空', { exact: true })).toBeVisible()
+  await expect(resultDialog.getByText('参赛项目名称不能为空', { exact: true })).toBeVisible()
   await resultDialog.locator('.el-dialog__headerbtn').click()
   await expect(page.getByText('校验未通过，本批数据未导入', { exact: true })).toHaveCount(0)
   await expect(page.locator('.preview-table').getByRole('columnheader', { name: '校验结果', exact: true })).toHaveCount(0)

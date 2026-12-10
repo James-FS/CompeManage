@@ -25,9 +25,9 @@ export async function mockAwardSession(page, role = 'school_admin') {
       // 部分导入：200 返回逐行 import_status，不再整批 400
       const rows = submitted.rows.map(row => ({
         ...row,
-        error: row.student_id ? '' : '学号不能为空',
+        error: !row.project_name?.trim() ? '参赛项目名称不能为空' : row.student_id ? '' : '学号不能为空',
         existing: false,
-        import_status: row.student_id ? 'imported' : 'failed',
+        import_status: row.project_name?.trim() && row.student_id ? 'imported' : 'failed',
       }))
       data = {
         rows,

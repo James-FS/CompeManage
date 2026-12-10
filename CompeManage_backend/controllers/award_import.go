@@ -35,7 +35,7 @@ var awardTemplateNotes = []string{
 	"4. 获奖时间按 20XX-XX 填写，例如 2026-10；也接受 2026.10，日期版模板中的 2026-10-15 可导入并按月份保存。",
 	"5. 学生姓名、所属单位和所在专业由系统按学号填充。",
 	"6. 指导教师只需填写教职工工号；教师、赛事负责人、专家、院负责人和校负责人均可担任指导教师。多人可用逗号、空格、顿号或分号分隔，系统按工号自动获取姓名和学院，无需填写教师所在学院；不填表示无指导教师。",
-	"7. 参赛项目名称和赛道名称可留空，同名的不同队请分别填写在不同的行。",
+	"7. 参赛项目名称必填，赛道名称可留空。同名的不同队请分别填写在不同的行。",
 }
 
 type AwardImportRow struct {
@@ -629,7 +629,7 @@ func parseAwardSheet(rows [][]string) ([]AwardImportRow, error) {
 	}
 	_, team := columns["成员学号"]
 	for _, h := range awardImportHeaders[1:9] {
-		if team && (h == "学号" || h == "参赛项目名称") {
+		if team && h == "学号" {
 			continue
 		}
 		if h == "学生姓名" || h == "所属单位" || h == "所在专业" {
@@ -778,8 +778,12 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 			fail(teamError)
 			continue
 		}
-		if r.StudentNumber == "" || r.ProjectName == "" || r.AwardMonth == "" || r.AwardName == "" {
-			fail("学号、项目、获奖时间和等级不能为空")
+		if r.ProjectName == "" {
+			fail("参赛项目名称不能为空")
+			continue
+		}
+		if r.StudentNumber == "" || r.AwardMonth == "" || r.AwardName == "" {
+			fail("学号、获奖时间和等级不能为空")
 			continue
 		}
 		if utf8.RuneCountInString(r.ProjectName) > 255 || utf8.RuneCountInString(r.AwardName) > 100 || len(r.StudentNumber) > 50 || utf8.RuneCountInString(r.Remark) > 2000 {

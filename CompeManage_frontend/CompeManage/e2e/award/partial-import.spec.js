@@ -10,6 +10,18 @@ function spreadsheet(size, invalidLevels = false, timeHeader = '获奖时间（�
   return { name: `${size}行.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) }
 }
 
+function projectNameSpreadsheet({ includeProjectNameHeader = true, projectName = '' } = {}) {
+  const workbook = XLSX.utils.book_new()
+  const headers = ['序号', '成员学号', '学生姓名', '所属单位', '所在专业', '参赛项目名称', '获奖时间（年/月）', '获奖类别', '获奖等级', '备注']
+  const row = [1, '000123', '', '', '', projectName, '2026-10', '省级', '一等奖', '']
+  if (!includeProjectNameHeader) {
+    headers.splice(5, 1)
+    row.splice(5, 1)
+  }
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([headers, row]), '获奖名单')
+  return { name: '项目名称校验.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) }
+}
+
 async function respond(route, rows) {
   await route.fulfill({ json: { code: 200, message: '本次导入处理完成', data: {
     rows,
@@ -23,11 +35,28 @@ async function respond(route, rows) {
 test.beforeEach(async ({ page }) => {
   await mockAwardSession(page)
   await page.route('**/api/award/import/preview?*', route => {
-    const rows = route.request().postDataJSON().rows.map(row => row.member_student_ids === '999999'
-      ? { ...row, team_members: [], student_error: '学号不存在或不是学生账号' }
-      : { ...row, team_members: row.member_student_ids.split(/[,，、]/).map(number => ({ student_id: number, name: `学生${number}`, college: '学院甲', major: '专业甲' })) })
+    const rows = route.request().postDataJSON().rows.map(row => ({
+      ...row,
+      error: row.error || (row.project_name?.trim() ? '' : '参赛项目名称不能为空'),
+      ...(row.member_student_ids === '999999'
+        ? { team_members: [], student_error: '学号不存在或不是学生账号' }
+        : { team_members: row.member_student_ids.split(/[,，、]/).map(number => ({ student_id: number, name: `学生${number}`, college: '学院甲', major: '专业甲' })) }),
+    }))
     return respond(route, rows)
   })
+})
+
+test('单赛事导入要求项目名称列，空白名称在预览中定位失败行', async ({ page }) => {
+  await page.goto('/#/award/import/1')
+  await page.locator('input[type=file]').setInputFiles(projectNameSpreadsheet({ includeProjectNameHeader: false }))
+  await expect(page.locator('.el-message--error')).toContainText('缺少字段：参赛项目名称')
+  await expect(page.locator('.preview-table .el-table__body tbody tr')).toHaveCount(0)
+
+  await page.locator('input[type=file]').setInputFiles(projectNameSpreadsheet({ projectName: '  \t ' }))
+  await page.getByRole('button', { name: '查看校验结果', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '校验失败结果' })
+  await expect(dialog).toContainText('参赛项目名称不能为空')
+  await expect(dialog).toContainText('000123')
 })
 
 test('单赛事预览按含前导零的学号回填三列，改成未知学号后清空', async ({ page }) => {

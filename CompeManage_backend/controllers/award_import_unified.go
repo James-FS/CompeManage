@@ -321,6 +321,15 @@ func unifiedAwardGroupIndices(rows []AwardImportRow) (map[uint][]int, []uint) {
 }
 
 func validateUnifiedAwardRows(tx *gorm.DB, rows []AwardImportRow, requireReg bool) error {
+	for i := range rows {
+		rows[i].ProjectName = strings.TrimSpace(rows[i].ProjectName)
+		if rows[i].ProjectName == "" {
+			if rows[i].Error != "" {
+				rows[i].Error += "；"
+			}
+			rows[i].Error += "参赛项目名称不能为空"
+		}
+	}
 	groups, ids := unifiedAwardGroupIndices(rows)
 	for _, id := range ids {
 		input := make([]AwardImportRow, 0, len(groups[id]))
