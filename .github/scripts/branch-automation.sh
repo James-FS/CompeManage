@@ -33,6 +33,7 @@ verified_run() {
 prepare() {
   local source target source_sha target_sha candidate tree code candidate_ref previous verification receipt
   local -a sources
+  printf 'mode=%s\n' "$MODE" >> "$GITHUB_OUTPUT"
   if [[ "$MODE" == release ]]; then
     sources=(develop)
     target=main
@@ -141,6 +142,9 @@ promote() {
         "$(git rev-parse "refs/remotes/origin/$TARGET")" != "$TARGET_SHA" ]]; then
     summary "- $SOURCE → $TARGET: refs changed during verification. No branch was updated."
     echo "::notice::Branch tips changed during verification. The next run will use the new tips."
+    if [[ "$TARGET" == main ]]; then
+      printf 'deferred=true\n' >> "$GITHUB_OUTPUT"
+    fi
     return 0
   fi
   git push origin "$CANDIDATE:refs/heads/$TARGET"
