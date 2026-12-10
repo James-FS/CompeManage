@@ -56,7 +56,7 @@ func TestCollegeManagerCannotReassign(t *testing.T) {
 			mock := setupCompDBMock(t)
 			t.Cleanup(func() { require.NoError(t, mock.ExpectationsWereMet()) })
 			mock.ExpectQuery("SELECT .* FROM `comp_directories`").WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 10, 2))
-			mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 10, 2))
+			mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 10, []byte(`[10]`), 2))
 
 			_, w, c := buildCompPOSTJSON(UpdateCompetitionReq{CompName: "赛事", CompLevel: "省级", ManagerID: tc.manager, College: tc.college})
 			c.Params = []gin.Param{{Key: "id", Value: "1"}}
@@ -180,7 +180,7 @@ func TestCollegeAdminCanSaveCompetitionFromManagedSource(t *testing.T) {
 	middleware.RedisClient = nil
 	t.Cleanup(func() { middleware.RedisClient = previousRedis })
 	mock.ExpectQuery("SELECT .* FROM `comp_directories`").WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 11, 2))
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 11, 2))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 11, []byte(`[11]`), 2))
 	// resolveCollegeIDByName 在事务外先查 colleges（UpdateCompetition Line 299）
 	mock.ExpectQuery("SELECT .* FROM `colleges`").WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow(2, "学院甲"))
 

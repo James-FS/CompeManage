@@ -130,7 +130,8 @@ const handleSearch = async () => {
                 audit_status: item.declare_status,
                 audit_comment: item.audit_remark || '',
                 comp_type: item.comp_type,
-                manager: item.manager?.realname || ''
+                manager: (item.managers?.length ? item.managers : [item.manager].filter(Boolean))
+                    .map(manager => manager.realname || manager.name).filter(Boolean).join('、')
             }));
             total.value = res.data.total || 0;
         }
@@ -453,7 +454,7 @@ watch(() => activeTab.value, () => {
                 <el-table-column prop="college" label="申报单位" min-width="110" show-overflow-tooltip align="center" />
                 <el-table-column prop="projectSource" label="项目来源" min-width="110" show-overflow-tooltip align="center" />
                 <el-table-column v-if="isAuditView" prop="applicant" label="申报人" width="80" align="center" />
-                <el-table-column prop="manager" label="赛事负责人" width="95" align="center" />
+                <el-table-column prop="manager" label="赛事负责人" min-width="140" show-overflow-tooltip align="center" />
                 <el-table-column prop="apply_time" label="申报时间" width="110" show-overflow-tooltip align="center" />
                 <el-table-column label="备注/原因" width="120" show-overflow-tooltip align="center">
                     <template #default="{ row }">

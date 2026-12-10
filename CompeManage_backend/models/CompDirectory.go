@@ -18,12 +18,14 @@ type CompDirectory struct {
 	Undertaker         string          `gorm:"column:undertaker;type:varchar(255);comment:承办方" json:"undertaker"`
 	CollegeID          *uint           `gorm:"column:college_id;index;comment:所属单位ID" json:"college_id"`
 	Year               int             `gorm:"column:year;index;comment:举办年份" json:"year"`
-	ManagerID          uint            `gorm:"column:manager_id;index;comment:负责人ID(关联用户表)" json:"manager_id"`
-	Status             int8            `gorm:"column:status;type:tinyint;default:0;comment:状态(0:草稿 1:发布 2:结束)" json:"status"`
-	CreatedBy          uint            `gorm:"column:created_by;comment:创建人ID" json:"created_by"`
-	Desc               string          `gorm:"column:desc;type:text;comment:竞赛描述说明" json:"desc"`
-	Source             int8            `gorm:"column:source;type:tinyint;default:1;comment:来源(1:校级直接创建 2:申报通过创建)" json:"source"`
-	DeclareID          *uint           `gorm:"column:declare_id;index;comment:关联的申报ID(source=2时有值);constraint:false" json:"declare_id"`
+	// ManagerIDs 保存赛事的全部负责人用户 ID。ManagerID 保留为首位负责人兼容旧调用方。
+	ManagerIDs []uint `gorm:"column:manager_ids;type:json;serializer:json" json:"manager_ids"`
+	ManagerID  uint   `gorm:"column:manager_id;index;comment:首位负责人ID(兼容字段)" json:"manager_id"`
+	Status     int8   `gorm:"column:status;type:tinyint;default:0;comment:状态(0:草稿 1:发布 2:结束)" json:"status"`
+	CreatedBy  uint   `gorm:"column:created_by;comment:创建人ID" json:"created_by"`
+	Desc       string `gorm:"column:desc;type:text;comment:竞赛描述说明" json:"desc"`
+	Source     int8   `gorm:"column:source;type:tinyint;default:1;comment:来源(1:校级直接创建 2:申报通过创建)" json:"source"`
+	DeclareID  *uint  `gorm:"column:declare_id;index;comment:关联的申报ID(source=2时有值);constraint:false" json:"declare_id"`
 
 	ProjectOrigin
 	BaseModel
@@ -31,14 +33,23 @@ type CompDirectory struct {
 	// 关联关系：一对一 (目录拥有一个详情)
 	Detail CompDetail `gorm:"foreignKey:CompID;references:ID" json:"detail"`
 
-	// 关联关系：多对一 (多个竞赛目录关联一个负责人)
-	Manager *User `gorm:"foreignKey:ManagerID;references:ID" json:"manager"`
+	// Manager 仍关联 manager_id 首位负责人，供旧页面和查询兼容。
+	Manager  *User                    `gorm:"foreignKey:ManagerID;references:ID" json:"manager"`
+	Managers []CompetitionManagerInfo `gorm:"-" json:"managers,omitempty"`
 
 	// 关联关系：多对一 (多个竞赛目录关联一个学院)
 	CollegeInfo *College `gorm:"foreignKey:CollegeID;references:ID" json:"college_info"`
 
 	// 关联关系：一对一 (目录关联一个申报记录)
 	Declaration *CompDeclaration `gorm:"foreignKey:DeclareID;references:ID" json:"declaration"`
+}
+
+// CompetitionManagerInfo 是赛事负责人列表对外返回的最小资料，避免返回整份用户档案。
+type CompetitionManagerInfo struct {
+	ID       uint   `json:"id"`
+	Username string `json:"username"`
+	Realname string `json:"realname"`
+	College  string `json:"college"`
 }
 
 //// TableName 指定表名

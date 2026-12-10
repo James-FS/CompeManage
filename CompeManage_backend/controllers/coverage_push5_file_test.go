@@ -63,8 +63,9 @@ func TestIsCompManager_Match(t *testing.T) {
 	mock := setupDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT manager_id FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"manager_id"}).AddRow(42))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_directories`").
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
 	assert.True(t, isCompManager(context.Background(), 42, 7))
 }
@@ -73,8 +74,9 @@ func TestIsCompManager_Mismatch(t *testing.T) {
 	mock := setupDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT manager_id FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"manager_id"}).AddRow(42))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_directories`").
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 
 	assert.False(t, isCompManager(context.Background(), 99, 7))
 }
@@ -83,7 +85,7 @@ func TestIsCompManager_QueryError(t *testing.T) {
 	mock := setupDBMock(t)
 	defer mock.ExpectationsWereMet()
 
-	mock.ExpectQuery("SELECT manager_id FROM `comp_directories`").
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_directories`").
 		WillReturnError(assertErr("db error"))
 
 	assert.False(t, isCompManager(context.Background(), 42, 7))
@@ -164,8 +166,9 @@ func TestIsCompManagerForFile_ViaRegisters(t *testing.T) {
 	mock.ExpectQuery("SELECT comp_id FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"comp_id"}).AddRow(7))
 	// isCompManager(7) → manager 命中
-	mock.ExpectQuery("SELECT manager_id FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"manager_id"}).AddRow(42))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_directories`").
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 
 	assert.True(t, isCompManagerForFile(context.Background(), 42, "/static/x/"+hash+"_w.pdf"))
 }
@@ -178,8 +181,8 @@ func TestIsCompManagerForFile_NoCompID(t *testing.T) {
 	mock.ExpectQuery("SELECT comp_id FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"comp_id"}).AddRow(0))
 	// compID=0 时走 awards 兜底，此处无命中
-	mock.ExpectQuery("SELECT `comp_directories.manager_id` FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"manager_id"}).AddRow(0))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 
 	assert.False(t, isCompManagerForFile(context.Background(), 42, "/static/x/"+hash+"_w.pdf"))
 }
@@ -466,8 +469,9 @@ func TestCanAccessFile_CompetitionWorkExpertFallback(t *testing.T) {
 	// isCompManagerForFile → findCompIDByStoragePath
 	mock.ExpectQuery("SELECT comp_id FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"comp_id"}).AddRow(7))
-	mock.ExpectQuery("SELECT manager_id FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"manager_id"}).AddRow(1))
+	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_directories`").
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	// isExpertForFile → findCompIDByStoragePath
 	mock.ExpectQuery("SELECT comp_id FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"comp_id"}).AddRow(7))

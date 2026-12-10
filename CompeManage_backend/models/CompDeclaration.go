@@ -11,7 +11,8 @@ type CompDeclaration struct {
 	Organizer      string `gorm:"column:organizer;type:varchar(255);comment:主办单位" json:"organizer"`
 	Undertaker     string `gorm:"column:undertaker;type:varchar(255);comment:承办单位" json:"undertaker"`
 	CollegeID      uint   `gorm:"column:college_id;index;not null;comment:申报学院ID" json:"college_id"`
-	ManagerID      uint   `gorm:"column:manager_id;index;comment:赛事负责人ID(关联用户表)" json:"manager_id"`
+	ManagerIDs     []uint `gorm:"column:manager_ids;type:json;serializer:json" json:"manager_ids"`
+	ManagerID      uint   `gorm:"column:manager_id;index;comment:首位赛事负责人ID(兼容字段)" json:"manager_id"`
 	Year           int    `gorm:"column:year;comment:举办年份" json:"year"`
 	Desc           string `gorm:"column:desc;type:text;comment:赛事简介" json:"desc"`
 	AttachmentPath string `gorm:"column:attachment_path;type:longtext;comment:申报附件引用JSON" json:"attachment_path"`
@@ -35,7 +36,8 @@ type CompDeclaration struct {
 	CollegeInfo *College `gorm:"foreignKey:CollegeID;references:ID" json:"college_info"`
 
 	// 关联关系：多对一 (申报关联一个赛事负责人)
-	Manager *User `gorm:"foreignKey:ManagerID;references:ID" json:"manager"`
+	Manager  *User                    `gorm:"foreignKey:ManagerID;references:ID" json:"manager"`
+	Managers []CompetitionManagerInfo `gorm:"-" json:"managers,omitempty"`
 
 	// 关联关系：多对一 (申报关联一个申报人/创建人)
 	Declarer *User `gorm:"foreignKey:CreatedBy;references:ID" json:"declarer"`

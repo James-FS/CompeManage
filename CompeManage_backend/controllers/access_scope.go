@@ -146,9 +146,11 @@ func applyCompetitionScope(query *gorm.DB, scope *UserAccessScope, alias string)
 		if scope.ManagedCollegeID == nil {
 			return query.Where("1 = 0")
 		}
-		return query.Where(alias+".college_id = ?", *scope.ManagedCollegeID)
+		// 院管理员可访问本单位赛事，也可访问明确指派给自己的跨单位赛事。
+		return query.Where("("+alias+".college_id = ? OR "+competitionManagerMatch(alias, "?")+")",
+			*scope.ManagedCollegeID, scope.UserID, scope.UserID)
 	default:
-		return query.Where(alias+".manager_id = ?", scope.UserID)
+		return whereCompetitionManager(query, alias, scope.UserID)
 	}
 }
 
@@ -197,13 +199,13 @@ func requireCompetitionAccess(c *gin.Context, compID uint) (*UserAccessScope, *m
 	}
 	var comp models.CompDirectory
 	query := database.DB.WithContext(c.Request.Context()).Model(&models.CompDirectory{})
-	if scope.IsCollegeAdmin() {
-		query = applyCompetitionScope(query, scope, "comp_directories")
-	}
+	query = applyCompetitionScope(query, scope, "comp_directories")
 	if err := query.
-		Select("id", "manager_id", "college_id").First(&comp, compID).Error; err != nil {
+		Select("id", "manager_id", "manager_ids", "college_id").First(&comp, compID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if scope.IsCollegeAdmin() {
+				utils.Forbidden(c, "无权访问该赛事")
+			} else if !scope.IsSchoolAdmin() {
 				utils.Forbidden(c, "无权访问该赛事")
 			} else {
 				utils.NotFound(c, "赛事不存在")
@@ -211,10 +213,6 @@ func requireCompetitionAccess(c *gin.Context, compID uint) (*UserAccessScope, *m
 		} else {
 			utils.InternalServerError(c, "查询赛事失败", err)
 		}
-		return nil, nil, false
-	}
-	if !scope.IsCollegeAdmin() && comp.ManagerID != scope.UserID {
-		utils.Forbidden(c, "无权访问该赛事")
 		return nil, nil, false
 	}
 	return scope, &comp, true
@@ -245,7 +243,7 @@ func canAccessLoadedCompetition(db *gorm.DB, scope *UserAccessScope, comp models
 		allowed, err := competitionScopeContains(db, scope, comp.ID)
 		return err == nil && allowed
 	}
-	return scope.IsSchoolAdmin() || comp.ManagerID == scope.UserID
+	return scope.IsSchoolAdmin() || isCompetitionManager(comp, scope.UserID)
 }
 
 func applyDeclarationScope(query *gorm.DB, scope *UserAccessScope, alias string) *gorm.DB {
@@ -261,7 +259,8 @@ func applyDeclarationScope(query *gorm.DB, scope *UserAccessScope, alias string)
 	case "college_admin":
 		return applyProjectSourceScope(query, scope, alias)
 	default:
-		return query.Where("("+alias+".created_by = ? OR "+alias+".manager_id = ?)", scope.UserID, scope.UserID)
+		return query.Where("("+alias+".created_by = ? OR "+declarationManagerMatch(alias, "?")+")",
+			scope.UserID, scope.UserID, scope.UserID)
 	}
 }
 
@@ -276,6 +275,15 @@ func canAccessDeclaration(scope *UserAccessScope, declaration models.CompDeclara
 		return scope.ManagedCollegeID != nil && declaration.ProjectSourceCollegeID != nil &&
 			*scope.ManagedCollegeID == *declaration.ProjectSourceCollegeID
 	default:
-		return declaration.CreatedBy == scope.UserID || declaration.ManagerID == scope.UserID
+		return declaration.CreatedBy == scope.UserID || containsUserID(declarationManagerIDs(declaration), scope.UserID)
 	}
+}
+
+func containsUserID(ids []uint, userID uint) bool {
+	for _, id := range ids {
+		if id == userID {
+			return true
+		}
+	}
+	return false
 }

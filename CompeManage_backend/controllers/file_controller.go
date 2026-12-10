@@ -515,7 +515,7 @@ func canAccessSummaryFile(ctx context.Context, scope *UserAccessScope, record mo
 		}
 		var comp models.CompDirectory
 		if err := database.DB.WithContext(ctx).
-			Select("id", "manager_id", "college_id").
+			Select("id", "manager_id", "manager_ids", "college_id").
 			First(&comp, summary.CompID).Error; err == nil && canAccessLoadedCompetition(database.DB.WithContext(ctx), scope, comp) {
 			return true
 		}
@@ -533,7 +533,7 @@ func canAccessAwardProof(ctx context.Context, c *gin.Context, uid uint, scope *U
 	if scope.IsSchoolAdmin() || scope.IsCollegeAdmin() {
 		access = applyAwardAuditScope(db, scope, "cd")
 	} else {
-		access = db.Where(`cd.manager_id = ? OR EXISTS (SELECT 1 FROM award_members am WHERE am.award_id = awards.id AND am.student_id = ? AND am.delete_time IS NULL) OR EXISTS (SELECT 1 FROM registers r WHERE r.id = awards.reg_id AND r.leader_id = ? AND r.delete_time IS NULL)`, uid, uid, uid)
+		access = db.Where(`(`+competitionManagerMatch("cd", "?")+`) OR EXISTS (SELECT 1 FROM award_members am WHERE am.award_id = awards.id AND am.student_id = ? AND am.delete_time IS NULL) OR EXISTS (SELECT 1 FROM registers r WHERE r.id = awards.reg_id AND r.leader_id = ? AND r.delete_time IS NULL)`, uid, uid, uid, uid)
 	}
 	if scope != nil && canBeAwardAdvisor(scope.RoleCode) {
 		codes, err := middleware.UserPermissionCodes(c)
@@ -578,17 +578,14 @@ func isCompManagerForFile(ctx context.Context, userID uint, storagePath string) 
 		return isCompManager(ctx, userID, compID)
 	}
 	// 非 register 关联的文件（如 award_proof），尝试从 awards 表查找
-	var mID uint
+	var count int64
 	err := database.DB.WithContext(ctx).Table("awards").
 		Joins("JOIN competitions ON competitions.id = awards.comp_id").
-		Select("comp_directories.manager_id").
 		Joins("JOIN comp_directories ON comp_directories.id = competitions.comp_directory_id").
 		Where("awards.proof_url LIKE ?", "%"+extractMD5FromPath(storagePath)+"%").
-		Scan(&mID).Error
-	if err != nil || mID == 0 {
-		return false
-	}
-	return mID == userID
+		Where(competitionManagerMatch("comp_directories", "?"), userID, userID).
+		Count(&count).Error
+	return err == nil && count > 0
 }
 
 // isTeamMemberForFile 检查用户是否为使用该文件的团队成员
@@ -630,13 +627,8 @@ func isExpertForFile(ctx context.Context, userID uint, storagePath string) bool 
 
 // isCompManager 检查用户是否为该赛事的负责人
 func isCompManager(ctx context.Context, userID uint, compID uint) bool {
-	var managerID uint
-	err := database.DB.WithContext(ctx).Table("comp_directories").
-		Select("manager_id").
-		Where("id = ?", compID).
-		Scan(&managerID).Error
-	if err != nil {
-		return false
-	}
-	return managerID == userID
+	var count int64
+	err := whereCompetitionManager(database.DB.WithContext(ctx).Table("comp_directories"), "comp_directories", userID).
+		Where("comp_directories.id = ?", compID).Count(&count).Error
+	return err == nil && count > 0
 }

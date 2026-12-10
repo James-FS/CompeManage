@@ -82,14 +82,14 @@ func demoteCompetitionManagerIfIdle(tx *gorm.DB, userID uint) (oldRoleID uint, e
 
 	var cnt int64
 	if err := tx.Model(&models.CompDirectory{}).
-		Where("manager_id = ?", userID).Count(&cnt).Error; err != nil {
+		Where(competitionManagerMatch("comp_directories", "?"), userID, userID).Count(&cnt).Error; err != nil {
 		return 0, err
 	}
 	if cnt > 0 {
 		return 0, nil
 	}
 	if err := tx.Model(&models.CompDeclaration{}).
-		Where("manager_id = ?", userID).Count(&cnt).Error; err != nil {
+		Where(declarationManagerMatch("comp_declarations", "?"), userID, userID).Count(&cnt).Error; err != nil {
 		return 0, err
 	}
 	if cnt > 0 {

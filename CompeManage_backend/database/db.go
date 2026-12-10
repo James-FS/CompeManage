@@ -119,6 +119,12 @@ func autoMigrate() {
 		log.Fatalf("数据库自动迁移失败：%v", err)
 	}
 	log.Println("数据库自动迁移成功")
+	if err := BackfillCompetitionManagerIDs(DB); err != nil {
+		log.Fatalf("赛事负责人集合兼容迁移失败: %v", err)
+	}
+	if err := BackfillDeclarationManagerIDs(DB); err != nil {
+		log.Fatalf("申报负责人集合兼容迁移失败: %v", err)
+	}
 	if err := BackfillCompetitionProjectSources(DB); err != nil {
 		log.Fatalf("赛事项目来源兼容迁移失败: %v", err)
 	}

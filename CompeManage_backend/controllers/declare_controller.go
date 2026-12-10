@@ -4,6 +4,7 @@ import (
 	"CompeManage_backend/database"
 	"CompeManage_backend/models"
 	"CompeManage_backend/utils"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -23,7 +24,8 @@ type DeclareCreateReq struct {
 	Organizer      string `json:"organizer" binding:"required"`
 	Undertaker     string `json:"undertaker" binding:"required"`
 	CollegeID      uint   `json:"college_id" binding:"required"`
-	ManagerID      uint   `json:"manager_id" binding:"required"`
+	ManagerIDs     []uint `json:"manager_ids"`
+	ManagerID      uint   `json:"manager_id"`
 	Year           int    `json:"year" binding:"required"`
 	Desc           string `json:"desc"`
 	AttachmentPath string `json:"attachment_path"`
@@ -36,6 +38,7 @@ type DeclareUpdateReq struct {
 	Organizer      string  `json:"organizer"`
 	Undertaker     string  `json:"undertaker"`
 	CollegeID      uint    `json:"college_id"`
+	ManagerIDs     []uint  `json:"manager_ids"`
 	ManagerID      uint    `json:"manager_id"`
 	Year           int     `json:"year"`
 	Desc           string  `json:"desc"`
@@ -79,6 +82,13 @@ func CreateDeclare(c *gin.Context) {
 		utils.BadRequest(c, "申报最多添加5个附件")
 		return
 	}
+	managerIDs, managerErr := normalizeDeclarationManagerIDs(req.ManagerIDs, req.ManagerID, false)
+	if managerErr != nil {
+		respondCompetitionMutationError(c, "创建申报失败", managerErr)
+		return
+	}
+	req.ManagerIDs = managerIDs
+	req.ManagerID = primaryCompetitionManagerID(managerIDs)
 	req.AttachmentPath = attachmentURLsToLegacyString(req.AttachmentPath)
 
 	userID, exists := c.Get("user_id")
@@ -97,6 +107,7 @@ func CreateDeclare(c *gin.Context) {
 		Organizer:      req.Organizer,
 		Undertaker:     req.Undertaker,
 		CollegeID:      req.CollegeID,
+		ManagerIDs:     managerIDs,
 		ManagerID:      req.ManagerID,
 		Year:           req.Year,
 		Desc:           req.Desc,
@@ -106,8 +117,11 @@ func CreateDeclare(c *gin.Context) {
 	}
 
 	var promotions []RolePromotion
+	var validatedManagers []models.User
 	if err := database.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := validateCompetitionManager(c, tx, req.ManagerID); err != nil {
+		var err error
+		validatedManagers, err = validateCompetitionManagerIDs(c, tx, managerIDs)
+		if err != nil {
 			return err
 		}
 		origin, _, err := projectOriginForRequest(c, tx)
@@ -123,16 +137,9 @@ func CreateDeclare(c *gin.Context) {
 			return err
 		}
 		// P4：申报负责人若为教师，自动提升为赛事负责人（操作者仅为校/院管理员）。
-		oldRoleID, newRoleID, promoteErr := promoteCompetitionManagerIfTeacher(tx, req.ManagerID)
-		if promoteErr != nil {
-			return promoteErr
-		}
-		if oldRoleID != 0 {
-			promotions = append(promotions, RolePromotion{
-				UserID:    req.ManagerID,
-				OldRoleID: oldRoleID,
-				NewRoleID: newRoleID,
-			})
+		promotions, err = promoteCompetitionManagers(tx, managerIDs)
+		if err != nil {
+			return err
 		}
 		return nil
 	}); err != nil {
@@ -144,6 +151,12 @@ func CreateDeclare(c *gin.Context) {
 		return
 	}
 
+	declaration.Managers = make([]models.CompetitionManagerInfo, 0, len(validatedManagers))
+	for _, manager := range validatedManagers {
+		declaration.Managers = append(declaration.Managers, models.CompetitionManagerInfo{
+			ID: manager.ID, Username: manager.Username, Realname: manager.Realname, College: manager.College,
+		})
+	}
 	sourceID := declaration.ID
 	finalizeRolePromotions(c, promotions, auditReasonDeclare, &sourceID)
 	invalidateDashboard(c.Request.Context())
@@ -175,6 +188,12 @@ func GetDeclareDetail(c *gin.Context) {
 		utils.Forbidden(c, "无权查看该申报")
 		return
 	}
+	declarations := []models.CompDeclaration{declaration}
+	if err := populateDeclarationManagers(database.DB.WithContext(c.Request.Context()), declarations); err != nil {
+		utils.InternalServerError(c, "查询申报负责人失败", err)
+		return
+	}
+	declaration = declarations[0]
 	utils.SuccessWithMessage(c, "查询成功", declaration)
 }
 
@@ -218,6 +237,24 @@ func UpdateDeclare(c *gin.Context) {
 		utils.Forbidden(c, "仅草稿和已驳回状态可编辑")
 		return
 	}
+	currentManagerIDs := declarationManagerIDs(declaration)
+	managerSpecified := req.ManagerIDs != nil || req.ManagerID > 0
+	managerIDs := currentManagerIDs
+	var managerErr error
+	if managerSpecified {
+		if req.ManagerIDs == nil && req.ManagerID == declaration.ManagerID {
+			// Older clients submit only the unchanged primary ID; preserve co-managers.
+			managerIDs = currentManagerIDs
+		} else {
+			managerIDs, managerErr = normalizeDeclarationManagerIDs(req.ManagerIDs, req.ManagerID, false)
+		}
+	}
+	if managerErr != nil {
+		respondCompetitionMutationError(c, "更新失败", managerErr)
+		return
+	}
+	primaryManagerID := primaryCompetitionManagerID(managerIDs)
+	managerChanged := !sameCompetitionManagerOrder(managerIDs, currentManagerIDs)
 
 	updates := map[string]interface{}{}
 	if req.CompName != "" {
@@ -238,8 +275,14 @@ func UpdateDeclare(c *gin.Context) {
 	if req.CollegeID != 0 {
 		updates["college_id"] = req.CollegeID
 	}
-	if req.ManagerID != 0 {
-		updates["manager_id"] = req.ManagerID
+	if managerSpecified {
+		managerIDsJSON, err := json.Marshal(managerIDs)
+		if err != nil {
+			utils.InternalServerError(c, "更新失败", err)
+			return
+		}
+		updates["manager_ids"] = string(managerIDsJSON)
+		updates["manager_id"] = primaryManagerID
 	}
 	if req.Year != 0 {
 		updates["year"] = req.Year
@@ -251,15 +294,13 @@ func UpdateDeclare(c *gin.Context) {
 		updates["attachment_path"] = *req.AttachmentPath
 	}
 
-	// P4：改派申报负责人时（显式传值且变化），仅提升新负责人；原负责人角色保留（不做降级）。
+	// 新增的申报负责人若为教师则自动提升；既有负责人角色不自动降级。
 	var promotions []RolePromotion
-	managerChanged := req.ManagerID != 0 && req.ManagerID != declaration.ManagerID
+	var validatedManagers []models.User
 	err := database.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		managerID := declaration.ManagerID
-		if req.ManagerID != 0 {
-			managerID = req.ManagerID
-		}
-		if err := validateCompetitionManager(c, tx, managerID); err != nil {
+		var err error
+		validatedManagers, err = validateCompetitionManagerIDs(c, tx, managerIDs)
+		if err != nil {
 			return err
 		}
 		if len(updates) > 0 {
@@ -273,16 +314,21 @@ func UpdateDeclare(c *gin.Context) {
 			}
 		}
 		if managerChanged {
-			oldRoleID, newRoleID, promoteErr := promoteCompetitionManagerIfTeacher(tx, req.ManagerID)
-			if promoteErr != nil {
-				return promoteErr
+			current := make(map[uint]struct{}, len(currentManagerIDs))
+			for _, id := range currentManagerIDs {
+				current[id] = struct{}{}
 			}
-			if oldRoleID != 0 {
-				promotions = append(promotions, RolePromotion{
-					UserID:    req.ManagerID,
-					OldRoleID: oldRoleID,
-					NewRoleID: newRoleID,
-				})
+			for _, managerID := range managerIDs {
+				if _, existed := current[managerID]; existed {
+					continue
+				}
+				oldRoleID, newRoleID, promoteErr := promoteCompetitionManagerIfTeacher(tx, managerID)
+				if promoteErr != nil {
+					return promoteErr
+				}
+				if oldRoleID != 0 {
+					promotions = append(promotions, RolePromotion{UserID: managerID, OldRoleID: oldRoleID, NewRoleID: newRoleID})
+				}
 			}
 		}
 		return nil
@@ -299,6 +345,14 @@ func UpdateDeclare(c *gin.Context) {
 	if managerChanged {
 		sourceID := declaration.ID
 		finalizeRolePromotions(c, promotions, auditReasonDeclare, &sourceID)
+	}
+	declaration.ManagerIDs = managerIDs
+	declaration.ManagerID = primaryManagerID
+	declaration.Managers = make([]models.CompetitionManagerInfo, 0, len(validatedManagers))
+	for _, manager := range validatedManagers {
+		declaration.Managers = append(declaration.Managers, models.CompetitionManagerInfo{
+			ID: manager.ID, Username: manager.Username, Realname: manager.Realname, College: manager.College,
+		})
 	}
 	utils.SuccessWithMessage(c, "更新成功", gin.H{
 		"declaration":    declaration,
@@ -437,6 +491,10 @@ func GetMyDeclares(c *gin.Context) {
 		utils.InternalServerError(c, "查询失败", err)
 		return
 	}
+	if err := populateDeclarationManagers(database.DB.WithContext(c.Request.Context()), declarations); err != nil {
+		utils.InternalServerError(c, "查询申报负责人失败", err)
+		return
+	}
 
 	utils.Success(c, gin.H{
 		"total": total,
@@ -488,6 +546,10 @@ func GetMyPendingDeclares(c *gin.Context) {
 		utils.InternalServerError(c, "查询失败", err)
 		return
 	}
+	if err := populateDeclarationManagers(database.DB.WithContext(c.Request.Context()), declarations); err != nil {
+		utils.InternalServerError(c, "查询申报负责人失败", err)
+		return
+	}
 
 	utils.Success(c, gin.H{
 		"total": total,
@@ -537,6 +599,10 @@ func GetMyPublishedDeclares(c *gin.Context) {
 		Order("audit_at DESC").
 		Find(&declarations).Error; err != nil {
 		utils.InternalServerError(c, "查询失败", err)
+		return
+	}
+	if err := populateDeclarationManagers(database.DB.WithContext(c.Request.Context()), declarations); err != nil {
+		utils.InternalServerError(c, "查询申报负责人失败", err)
 		return
 	}
 
@@ -627,6 +693,10 @@ func GetPendingDeclares(c *gin.Context) {
 		utils.InternalServerError(c, "查询失败", err)
 		return
 	}
+	if err := populateDeclarationManagers(database.DB.WithContext(c.Request.Context()), declarations); err != nil {
+		utils.InternalServerError(c, "查询申报负责人失败", err)
+		return
+	}
 
 	utils.Success(c, gin.H{
 		"total": total,
@@ -684,6 +754,8 @@ func AuditDeclare(c *gin.Context) {
 			if !validCompetitionYear(declaration.Year) {
 				return errInvalidYear
 			}
+			managerIDs := declarationManagerIDs(declaration)
+			primaryManagerID := primaryCompetitionManagerID(managerIDs)
 			compCode, err := nextCompetitionCode(tx, declaration.CompLevel, declaration.Year)
 			if err != nil {
 				return err
@@ -691,7 +763,7 @@ func AuditDeclare(c *gin.Context) {
 			collegeID := &declaration.CollegeID
 			if scope != nil {
 				var unit string
-				if err := tx.Model(&models.User{}).Where("id = ?", declaration.ManagerID).Pluck("college", &unit).Error; err != nil {
+				if err := tx.Model(&models.User{}).Where("id = ?", primaryManagerID).Pluck("college", &unit).Error; err != nil {
 					return err
 				}
 				collegeID, err = resolveUnitCollegeID(tx, unit)
@@ -703,7 +775,7 @@ func AuditDeclare(c *gin.Context) {
 				CompCode: compCode, CompName: declaration.CompName,
 				CompLevel: declaration.CompLevel, CompType: declaration.CompType,
 				Organizer: declaration.Organizer, Undertaker: declaration.Undertaker,
-				CollegeID: collegeID, ManagerID: declaration.ManagerID, Year: declaration.Year,
+				CollegeID: collegeID, ManagerIDs: managerIDs, ManagerID: primaryManagerID, Year: declaration.Year,
 				Desc: declaration.Desc, CreatedBy: declaration.CreatedBy, Source: 2, DeclareID: &declaration.ID,
 				ProjectOrigin: declaration.ProjectOrigin,
 			}
@@ -784,6 +856,10 @@ func GetAllDeclares(c *gin.Context) {
 		utils.InternalServerError(c, "查询失败", err)
 		return
 	}
+	if err := populateDeclarationManagers(database.DB.WithContext(c.Request.Context()), declarations); err != nil {
+		utils.InternalServerError(c, "查询申报负责人失败", err)
+		return
+	}
 
 	utils.Success(c, gin.H{
 		"total": total,
@@ -834,6 +910,10 @@ func GetAuditedDeclares(c *gin.Context) {
 		Order("audit_at DESC").
 		Find(&declarations).Error; err != nil {
 		utils.InternalServerError(c, "查询失败", err)
+		return
+	}
+	if err := populateDeclarationManagers(database.DB.WithContext(c.Request.Context()), declarations); err != nil {
+		utils.InternalServerError(c, "查询申报负责人失败", err)
 		return
 	}
 

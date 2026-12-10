@@ -133,7 +133,7 @@ func TestLegacyAwardCertificateAccessUsesExactAwardRelation(t *testing.T) {
 			mock := setupAwardDBMock(t)
 			record := models.FileRecord{BizType: "award_cert", FileHash: "01234567890123456789012345678901", OriginalName: "certificate.pdf", StoragePath: "/static/temp/certificate.pdf"}
 			url := buildDownloadURL(record.BizType, record.FileHash, record.OriginalName)
-			mock.ExpectQuery("SELECT count.*FROM `awards`.*proof_url IN.*aa.award_id").WithArgs(url, record.StoragePath, url, record.StoragePath, 11, 11, 11, 11).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(related))
+			mock.ExpectQuery("SELECT count.*FROM `awards`.*proof_url IN.*aa.award_id").WithArgs(url, record.StoragePath, url, record.StoragePath, 11, 11, 11, 11, 11).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(related))
 			_, _, c := buildGET("/x")
 			c.Set("permission_codes", []string{"award:advisor:list"})
 			require.Equal(t, related == 1, canAccessAwardProof(t.Context(), c, 11, &UserAccessScope{UserID: 11, RoleCode: "teacher"}, record))
@@ -169,7 +169,7 @@ func TestCollegeAdvisorAwardProofAccess(t *testing.T) {
 				args = append(args, uint(11))
 			} else {
 				c.Set("permission_codes", []string{"award:advisor:update"})
-				query += " AND `awards`.`delete_time` IS NULL"
+				query += ".*`awards`.`delete_time` IS NULL"
 			}
 			mock.ExpectQuery(query).WithArgs(args...).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tc.matched))
 			require.Equal(t, tc.wantAccess, canAccessAwardProof(t.Context(), c, 11, scope, record))

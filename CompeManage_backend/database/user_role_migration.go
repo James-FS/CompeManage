@@ -361,12 +361,38 @@ func buildMigrationRoleDecisions(anomalies []UserRoleAnomaly) (map[uint]migratio
 	for _, userID := range compManagerIDs {
 		managerUserIDs[userID] = true
 	}
+	if DB.Migrator().HasColumn(&models.CompDirectory{}, "manager_ids") {
+		var additionalManagerIDs []uint
+		if err := DB.Raw(`SELECT DISTINCT manager_rows.manager_id
+			FROM comp_directories cd
+			JOIN JSON_TABLE(COALESCE(cd.manager_ids, JSON_ARRAY()), '$[*]'
+				COLUMNS(manager_id BIGINT PATH '$')) manager_rows
+			WHERE manager_rows.manager_id > 0`).Scan(&additionalManagerIDs).Error; err != nil {
+			return nil, err
+		}
+		for _, userID := range additionalManagerIDs {
+			managerUserIDs[userID] = true
+		}
+	}
 	var declareManagerIDs []uint
 	if err := DB.Model(&models.CompDeclaration{}).Distinct().Where("manager_id > 0").Pluck("manager_id", &declareManagerIDs).Error; err != nil {
 		return nil, err
 	}
 	for _, userID := range declareManagerIDs {
 		managerUserIDs[userID] = true
+	}
+	if DB.Migrator().HasColumn(&models.CompDeclaration{}, "manager_ids") {
+		var additionalDeclareManagerIDs []uint
+		if err := DB.Raw(`SELECT DISTINCT manager_rows.manager_id
+			FROM comp_declarations cd
+			JOIN JSON_TABLE(COALESCE(cd.manager_ids, JSON_ARRAY()), '$[*]'
+				COLUMNS(manager_id BIGINT PATH '$')) manager_rows
+			WHERE manager_rows.manager_id > 0`).Scan(&additionalDeclareManagerIDs).Error; err != nil {
+			return nil, err
+		}
+		for _, userID := range additionalDeclareManagerIDs {
+			managerUserIDs[userID] = true
+		}
 	}
 
 	for _, anomaly := range anomalies {

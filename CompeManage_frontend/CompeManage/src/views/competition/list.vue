@@ -562,7 +562,7 @@ onMounted(async () => {
                 </el-table-column>
                 <el-table-column label="赛事负责人" width="100" align="center">
                     <template #default="scope">
-                        {{ scope.row.manager?.realname || '-' }}
+                        {{ scope.row.managers?.map(manager => manager.realname).filter(Boolean).join('、') || scope.row.manager?.realname || '-' }}
                     </template>
                 </el-table-column>
                 <el-table-column label="所属单位" min-width="140" align="center" show-overflow-tooltip>

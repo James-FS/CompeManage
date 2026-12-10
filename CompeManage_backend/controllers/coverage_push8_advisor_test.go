@@ -169,8 +169,8 @@ func TestGetAwardChanges_CompetitionManagerFallbackToCompScope(t *testing.T) {
 	// 指导关系未命中 → 回落到赛事作用域（school_admin 快路径）
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery("SELECT \\* FROM `comp_directories` WHERE comp_directories.manager_id = \\?").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 11, 1))
+	mock.ExpectQuery("SELECT \\* FROM `comp_directories` WHERE .*manager_ids").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 11, []byte(`[11]`), 1))
 	mock.ExpectQuery("SELECT \\* FROM `award_changes`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "award_id"}))
 
@@ -205,8 +205,8 @@ func TestGetAwardChanges_DefaultBranchCompetitionScopeDenied(t *testing.T) {
 	mock.ExpectQuery("SELECT \\* FROM `awards`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id"}).AddRow(7, 1))
 	// 默认分支（如 expert）走 requireAwardCompetition → 查 comp_directories
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id"}).AddRow(1, 99, 1))
+	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}).AddRow(1, 99, []byte(`[99]`), 1))
 
 	c, w := advisorTestContext("GET", "expert", nil)
 	GetAwardChanges(c)

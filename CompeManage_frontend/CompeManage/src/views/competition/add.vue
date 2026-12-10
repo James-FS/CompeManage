@@ -21,7 +21,7 @@ const hasOptionValue = (options, value) => options.some(option => option.value =
 const formRef = ref(null);
 const form = reactive({
     comp_name: '', comp_level: '', comp_type: '', organizer: '',
-    undertaker: '', manager: '', manager_id: '', college: '', desc: '', year: ''
+    undertaker: '', manager: '', managers: [], manager_ids: [], manager_id: '', college: '', desc: '', year: ''
 });
 const collegeList = ref([]);
 const rules = {
@@ -41,6 +41,7 @@ const handleSubmit = async (formEl) => {
                     comp_type: form.comp_type,
                     organizer: form.organizer,
                     undertaker: form.undertaker,
+                    manager_ids: form.manager_ids,
                     manager_id: form.manager_id,
                     college: form.college,
                     desc: form.desc,
@@ -59,7 +60,11 @@ const handleSubmit = async (formEl) => {
 const handleReset = (formEl) => {
     if (!formEl) return;
     formEl.resetFields();
+    form.managers = [];
+    form.manager_ids = [];
     form.manager_id = '';
+    form.manager = '';
+    form.college = '';
 };
 
 // Tab 2 从往年赛事复用
@@ -143,8 +148,12 @@ const fetchHistoryData = () => {
                 comp_type: item.comp_type || '',
                 organizer: item.organizer,
                 undertaker: item.undertaker,
-                manager: item.manager?.realname || '',
-                manager_id: item.manager?.id || '',
+                manager: (item.managers || [item.manager].filter(Boolean)).map(manager => manager.realname).filter(Boolean).join('、'),
+                managers: (item.managers || [item.manager].filter(Boolean)).map(manager => ({
+                    id: manager.id, name: manager.realname, work_id: manager.username, college: manager.college
+                })),
+                manager_ids: item.manager_ids || (item.manager?.id ? [item.manager.id] : []),
+                manager_id: item.manager_id || item.manager?.id || '',
                 college: item.manager?.college || '',
                 year: item.year || '',
                 desc: item.desc || ''
@@ -195,6 +204,8 @@ const handleNextStep = () => {
             // 赋上处理过的新名称
             comp_name: newName,            // 标记原始ID，方便后端溯源
             source_id: item.id,
+            managers: [...(item.managers || [])],
+            manager_ids: [...(item.manager_ids || (item.manager_id ? [item.manager_id] : []))],
             manager_id: item.manager_id,
             year: calculatedTargetYear
         };
@@ -256,6 +267,8 @@ const managerDialogVisible = ref(false); // 控制弹窗显示
 const managerLoading = ref(false);       // 表格加载状态
 const teacherList = ref([]);             // 教师列表数据
 const currentManagerEditIndex = ref(-1); // 追踪当前编辑的是复用列表中的哪一项（-1表示手动新增）
+const selectedManagerDraft = ref([]);
+const activeSourceType = ref('manual'); // 'manual', 'copy', 'excel'
 
 // 搜索表单
 const searchForm = reactive({
@@ -267,6 +280,8 @@ const searchForm = reactive({
 // 打开选择弹窗
 const openManagerSelect = () => {
     currentManagerEditIndex.value = -1; // 标记为手动新增
+    activeSourceType.value = 'manual';
+    selectedManagerDraft.value = [...form.managers];
     managerDialogVisible.value = true;
     managerCurrentPage.value = 1;
     // P2-A：数据源为全体教职工（约万人），打开时不自动加载，先输入姓名/工号再查询
@@ -277,6 +292,8 @@ const openManagerSelect = () => {
 // 在复用列表中打开负责人选择弹窗
 const openManagerSelectForImport = (index) => {
     currentManagerEditIndex.value = index; // 标记为复用列表中的第index项
+    activeSourceType.value = 'copy';
+    selectedManagerDraft.value = [...(importList.value[index]?.managers || [])];
     managerDialogVisible.value = true;
     managerCurrentPage.value = 1;
     // P2-A：打开时不自动加载，先输入姓名/工号再查询
@@ -346,34 +363,53 @@ const resetSearch = () => {
 
 // 确认选择某位教师
 const selectTeacher = (row) => {
-    if (activeSourceType.value === 'excel') {
-        // Excel 导入 Tab 的逻辑
-        if (currentManagerEditIndex.value !== -1 && excelList.value[currentManagerEditIndex.value]) {
-            excelList.value[currentManagerEditIndex.value].manager = row.name;
-            excelList.value[currentManagerEditIndex.value].manager_id = row.id;
-            excelList.value[currentManagerEditIndex.value].college = row.college || '';
-            // Excel 导入时，自动更新工号
-            excelList.value[currentManagerEditIndex.value].work_id = row.work_id || '';
-        }
-    } else if (currentManagerEditIndex.value === -1) {
-        // 手动录入 Tab
-        form.manager = row.name;
-        form.manager_id = row.id;
-        form.college = row.college || '';
+    const index = selectedManagerDraft.value.findIndex(manager => Number(manager.id) === Number(row.id));
+    if (index >= 0) {
+        selectedManagerDraft.value.splice(index, 1);
     } else {
-        // 往年复用 Tab (旧逻辑)
-        if (importList.value[currentManagerEditIndex.value]) {
-            importList.value[currentManagerEditIndex.value].manager = row.name;
-            importList.value[currentManagerEditIndex.value].manager_id = row.id;
-            importList.value[currentManagerEditIndex.value].college = row.college || '';
-        }
+        selectedManagerDraft.value.push({ id: row.id, name: row.name, work_id: row.work_id, college: row.college || '', role_code: row.role_code });
+    }
+};
+
+const isManagerDraftSelected = (row) => selectedManagerDraft.value.some(manager => Number(manager.id) === Number(row.id));
+
+const confirmManagerSelection = () => {
+    const managers = [...selectedManagerDraft.value];
+    const managerIds = managers.map(manager => Number(manager.id));
+    const managerName = managers.map(manager => manager.name).filter(Boolean).join('、');
+    const primaryManager = managers[0];
+    if (activeSourceType.value === 'manual') {
+        form.managers = managers;
+        form.manager_ids = managerIds;
+        form.manager_id = managerIds[0] || '';
+        form.manager = managerName;
+        form.college = primaryManager?.college || '';
+    } else if (activeSourceType.value === 'copy' && importList.value[currentManagerEditIndex.value]) {
+        const item = importList.value[currentManagerEditIndex.value];
+        item.managers = managers;
+        item.manager_ids = managerIds;
+        item.manager_id = managerIds[0] || '';
+        item.manager = managerName;
+        item.college = primaryManager?.college || '';
+    } else if (activeSourceType.value === 'excel' && excelList.value[currentManagerEditIndex.value]) {
+        const item = excelList.value[currentManagerEditIndex.value];
+        item.managers = managers;
+        item.manager_ids = managerIds;
+        item.manager_id = managerIds[0] || '';
+        item.manager = managerName;
+        item.work_id = primaryManager?.work_id || '';
+        item.college = primaryManager?.college || '';
     }
     managerDialogVisible.value = false;
-    if (row.role_code === 'teacher') {
-        ElMessage.success(`已选择负责人：${row.name}（保存后该教师将自动设为赛事负责人）`);
-    } else {
-        ElMessage.success(`已选择负责人：${row.name}`);
-    }
+};
+
+const cancelManagerSelection = () => {
+    managerDialogVisible.value = false;
+};
+
+const removeManagerDraft = (managerId) => {
+    const index = selectedManagerDraft.value.findIndex(manager => Number(manager.id) === Number(managerId));
+    if (index >= 0) selectedManagerDraft.value.splice(index, 1);
 };
 
 
@@ -418,6 +454,8 @@ const autoMatchManagersByWorkIds = async (items) => {
             if (manager) {
                 item.manager = manager.name;
                 item.manager_id = manager.id;
+                item.manager_ids = [manager.id];
+                item.managers = [{ id: manager.id, name: manager.name, work_id: manager.work_id, college: manager.college || '' }];
                 item.college = manager.college || '';
             }
         }
@@ -463,6 +501,8 @@ const handleUploadChange = (file) => {
                 undertaker: row[4] || '',
                 work_id: row[5] ? String(row[5]) : '', // 读取工号
                 manager: row[6] || '',                 // 读取姓名
+                managers: [],
+                manager_ids: [],
                 manager_id: '',
                 college: '',
                 year: String(row[8] ?? '').trim() || new Date().getFullYear().toString(),
@@ -492,10 +532,13 @@ const removeExcelItem = (index) => {
 
 // 打开负责人选择 (复用现有的弹窗逻辑)
 // 我们需要修改一下 openManagerSelect 逻辑，让它知道当前是在操作 excelList
-const activeSourceType = ref(''); // 'manual', 'copy', 'excel'
 const openManagerSelectForExcel = (index) => {
     currentManagerEditIndex.value = index;
     activeSourceType.value = 'excel'; // 标记来源
+    const item = excelList.value[index];
+    selectedManagerDraft.value = [...(item?.managers || (item?.manager_id ? [{
+        id: item.manager_id, name: item.manager, work_id: item.work_id, college: item.college
+    }] : []))];
     managerDialogVisible.value = true;
     getManagerList();
 };
@@ -571,12 +614,16 @@ const queryManagerByWorkId = async (row) => {
             const teacher = res.data.list[0];
             row.manager = teacher.name; // 自动回填姓名
             row.manager_id = teacher.id; // 自动回填ID
+            row.manager_ids = [teacher.id];
+            row.managers = [{ id: teacher.id, name: teacher.name, work_id: teacher.work_id, college: teacher.college || '' }];
             row.college = teacher.college || '';
             ElMessage.success(`已匹配负责人：${teacher.name}`);
         } else {
             ElMessage.warning(`工号 ${row.work_id} 未匹配到教职工，请点击选择按钮手工指定`);
             // 可以选择清空姓名，或者保留Excel里的原值
             row.manager_id = '';
+            row.manager_ids = [];
+            row.managers = [];
             row.college = '';
         }
     } catch (error) {
@@ -655,6 +702,11 @@ const queryManagerByWorkId = async (row) => {
                                     <el-form-item label="赛事负责人" prop="manager">
                                         <el-input v-model="form.manager" placeholder="请选择赛事负责人" readonly
                                             class="manager-input" @click="openManagerSelect" />
+                                        <div v-if="form.managers.length" class="manager-tags">
+                                            <el-tag v-for="manager in form.managers" :key="manager.id">
+                                                {{ manager.name }}<span v-if="manager.work_id">（{{ manager.work_id }}）</span>
+                                            </el-tag>
+                                        </div>
                                     </el-form-item>
                                 </el-col>
                                 <el-col :span="12">
@@ -971,6 +1023,14 @@ const queryManagerByWorkId = async (row) => {
     </div>
     <!-- 负责人选择弹窗 -->
     <el-dialog v-model="managerDialogVisible" title="选择赛事负责人" width="800px" aligin-center append-to-body>
+        <div v-if="selectedManagerDraft.length" class="selected-managers">
+            <span>已选负责人：</span>
+            <el-tag v-for="manager in selectedManagerDraft" :key="manager.id" closable
+                @close="removeManagerDraft(manager.id)">
+                {{ manager.name }}<span v-if="manager.work_id">（{{ manager.work_id }}）</span>
+            </el-tag>
+            <span class="primary-manager-hint">首位为主要负责人</span>
+        </div>
         <div class="search-bar">
             <el-form :inline="true" :model="searchForm" class="search-form-inline">
                 <el-form-item label="姓名">
@@ -1007,7 +1067,9 @@ const queryManagerByWorkId = async (row) => {
             </el-table-column>
             <el-table-column label="操作" width="100" align="center" fixed="right">
                 <template #default="{ row }">
-                    <el-button type="primary" link @click="selectTeacher(row)">选择</el-button>
+                    <el-button type="primary" link @click="selectTeacher(row)">
+                        {{ isManagerDraftSelected(row) ? '移除' : '添加' }}
+                    </el-button>
                 </template>
             </el-table-column>
             <template #empty>
@@ -1018,6 +1080,10 @@ const queryManagerByWorkId = async (row) => {
             <el-pagination v-model:current-page="managerCurrentPage" v-model:page-size="managerPageSize"
                 :page-sizes="[10, 20, 30]" layout="total, sizes, prev, pager, next, jumper" :total="managerTotal"
                 @size-change="handleManagerSizeChange" @current-change="handleManagerCurrentChange" />
+        </div>
+        <div class="manager-dialog-footer">
+            <el-button @click="cancelManagerSelection">取消</el-button>
+            <el-button type="primary" @click="confirmManagerSelection">确定选择</el-button>
         </div>
     </el-dialog>
 </template>
@@ -1055,6 +1121,30 @@ const queryManagerByWorkId = async (row) => {
 
 .copy-edit-table {
     min-width: 1665px;
+}
+
+.manager-tags,
+.selected-managers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.selected-managers {
+    margin-bottom: 14px;
+}
+
+.primary-manager-hint {
+    color: var(--el-text-color-secondary);
+    font-size: 13px;
+}
+
+.manager-dialog-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
 }
 
 .custom-steps {

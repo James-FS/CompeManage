@@ -7,6 +7,7 @@ import (
 	"CompeManage_backend/utils"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -31,6 +32,7 @@ type SummaryListItem struct {
 	Undertaker    string     `json:"undertaker"`
 	CollegeName   string     `json:"college_name"`
 	ManagerName   string     `json:"manager"`
+	ManagerIDs    []uint     `gorm:"column:manager_ids;serializer:json" json:"-"`
 	EndTime       *time.Time `json:"end_time"`
 	ManagerID     uint       `json:"-"`
 	CollegeID     *uint      `json:"-"`
@@ -71,7 +73,10 @@ func GetSummaryList(c *gin.Context) {
 		query = query.Where("comp_directories.organizer LIKE ?", "%"+req.Organizer+"%")
 	}
 	if req.Manager != "" {
-		query = query.Where("(users.realname LIKE ? OR users.username LIKE ?)", "%"+req.Manager+"%", "%"+req.Manager+"%")
+		query = query.Where(`EXISTS (SELECT 1 FROM users manager_filter WHERE manager_filter.delete_time IS NULL
+			AND (manager_filter.realname LIKE ? OR manager_filter.username LIKE ?)
+			AND `+competitionManagerMatch("comp_directories", "manager_filter.id")+")",
+			"%"+req.Manager+"%", "%"+req.Manager+"%")
 	}
 	if req.SummaryStatus != "" {
 		switch req.SummaryStatus {
@@ -112,12 +117,19 @@ func GetSummaryList(c *gin.Context) {
 	if err := query.Select(`
 		comp_directories.id as id,
 		comp_directories.manager_id,
+		comp_directories.manager_ids,
 		comp_directories.college_id,
 		comp_directories.comp_name,
 		comp_directories.organizer,
 		comp_directories.undertaker,
 		users.college as college_name,
-		users.realname as manager_name,
+		COALESCE((SELECT GROUP_CONCAT(manager_profile.realname ORDER BY manager_order.ordinal SEPARATOR '、')
+			FROM JSON_TABLE(
+				CASE WHEN comp_directories.manager_ids IS NULL OR JSON_LENGTH(comp_directories.manager_ids) = 0
+					THEN JSON_ARRAY(comp_directories.manager_id) ELSE comp_directories.manager_ids END,
+				'$[*]' COLUMNS(manager_id BIGINT PATH '$', ordinal FOR ORDINALITY)
+			) manager_order
+			JOIN users manager_profile ON manager_profile.id = manager_order.manager_id AND manager_profile.delete_time IS NULL), '') as manager_name,
 		comp_details.comp_end_time as end_time,
 		COALESCE(summaries.status, 0) as summary_status
 	`).
@@ -130,7 +142,7 @@ func GetSummaryList(c *gin.Context) {
 
 	respList := make([]gin.H, 0, len(list))
 	for _, item := range list {
-		caps, ok := competitionCapabilities(c, models.CompDirectory{ID: item.ID, ManagerID: item.ManagerID, CollegeID: item.CollegeID, Status: 2})
+		caps, ok := competitionCapabilities(c, models.CompDirectory{ID: item.ID, ManagerID: item.ManagerID, ManagerIDs: item.ManagerIDs, CollegeID: item.CollegeID, Status: 2})
 		if !ok {
 			return
 		}
@@ -220,6 +232,12 @@ func GetSummaryDetail(c *gin.Context) {
 		utils.Forbidden(c, "无权查看该赛事总结")
 		return
 	}
+	compList := []models.CompDirectory{comp}
+	if err := populateCompetitionManagers(database.DB.WithContext(c.Request.Context()), compList); err != nil {
+		utils.InternalServerError(c, "查询赛事负责人失败", err)
+		return
+	}
+	comp = compList[0]
 
 	// 2. 查询总结记录
 	var summary models.Summary
@@ -294,8 +312,16 @@ func GetSummaryDetail(c *gin.Context) {
 
 	managerName := ""
 	collegeName := ""
+	if len(comp.Managers) > 0 {
+		names := make([]string, 0, len(comp.Managers))
+		for _, manager := range comp.Managers {
+			if manager.Realname != "" {
+				names = append(names, manager.Realname)
+			}
+		}
+		managerName = strings.Join(names, "、")
+	}
 	if comp.Manager != nil {
-		managerName = comp.Manager.Realname
 		collegeName = comp.Manager.College
 	}
 

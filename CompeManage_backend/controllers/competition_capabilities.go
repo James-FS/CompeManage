@@ -15,7 +15,8 @@ import (
 // College-admin callers must first authorize the project source. Other roles
 // can also use capabilities on public competition views.
 func canWriteScopedCompetition(scope *UserAccessScope, comp models.CompDirectory, codes []string, permission string) bool {
-	if !scope.IsSchoolAdmin() && !scope.IsCollegeAdmin() && comp.ManagerID != scope.UserID {
+	isManager := isCompetitionManager(comp, scope.UserID)
+	if !scope.IsSchoolAdmin() && !scope.IsCollegeAdmin() && !isManager {
 		return false
 	}
 	for _, code := range codes {
@@ -25,7 +26,7 @@ func canWriteScopedCompetition(scope *UserAccessScope, comp models.CompDirectory
 		if code == permission+":source" && scope.IsCollegeAdmin() {
 			return true
 		}
-		if code == permission+":own" && comp.ManagerID == scope.UserID {
+		if code == permission+":own" && isManager {
 			return scope.IsCollegeAdmin() || scope.RoleCode == "competition_manager"
 		}
 	}
@@ -50,7 +51,7 @@ func competitionCapabilities(c *gin.Context, comp models.CompDirectory) (map[str
 		return map[string]bool{}, true
 	}
 	return map[string]bool{
-		"is_manager":            comp.ManagerID == scope.UserID,
+		"is_manager":            isCompetitionManager(comp, scope.UserID),
 		"can_edit_competition":  canWriteScopedCompetition(scope, comp, codes, "comp:update"),
 		"can_edit_registration": canWriteScopedCompetition(scope, comp, codes, "reg:config:edit"),
 		"can_edit_summary":      comp.Status == 2 && canWriteScopedCompetition(scope, comp, codes, "summary:edit"),

@@ -4,11 +4,14 @@ import { test, expect } from 'playwright-test-coverage'
 // 新建保存（含附件上传/负责人弹窗）、编辑回显与更新、状态只读、取消确认、校验与上传失败
 
 const MANAGER = { id: 65089, name: '何老师', work_id: 'T2023012', college: '计算机学院' }
+const MANAGER_2 = { id: 65090, name: '钱老师', work_id: 'T2023013', college: '数学学院' }
 
 const DETAIL_DRAFT = {
   comp_name: '历史申报赛事', comp_level: '省级', comp_type: '学科竞赛',
   organizer: '主办方A', undertaker: '承办方B', college_id: 4,
-  manager_id: 65089, manager: { realname: '何老师' }, year: 2025,
+  manager_ids: [65089, 65090], manager_id: 65089,
+  managers: [MANAGER, MANAGER_2],
+  manager: { id: 65089, username: 'T2023012', realname: '何老师', college: '计算机学院' }, year: 2025,
   desc: '历史简介', attachment_path: 'http://mock/a_计划书.pdf,http://mock/b_名单.xlsx',
   declare_status: 0,
 }
@@ -67,7 +70,8 @@ async function pickManager(page) {
   await expect(dialog).toBeVisible()
   await dialog.getByPlaceholder('输入姓名').fill('何')
   await expect(dialog.locator('.el-table__body tr')).toHaveCount(1)
-  await dialog.locator('.el-table__body tr').first().getByRole('button', { name: '选择', exact: true }).click()
+  await dialog.locator('.el-table__body tr').first().getByRole('button', { name: '添加', exact: true }).click()
+  await dialog.getByRole('button', { name: '确定选择' }).click()
   await expect(dialog).not.toBeVisible()
 }
 
@@ -98,6 +102,7 @@ test('新建申报：全字段 + 负责人弹窗 + 附件上传 → 创建成功
   expect(state.created).toMatchObject({
     comp_name: '申报测试赛事', comp_level: '校级', comp_type: '学科竞赛',
     organizer: '测试主办方', undertaker: '测试承办方', college_id: 4, manager_id: 65089,
+    manager_ids: [65089],
   })
   expect(state.uploads).toBe(1)
   expect(state.created.attachment_path).toContain('http://mock/new_计划书.pdf')
@@ -123,7 +128,7 @@ test('编辑模式回显详情（附件名解析）并更新申报', async ({ pa
   const state = await setup(page, { id: 5 })
   // 回显断言
   await expect(page.getByPlaceholder('请输入赛事名称')).toHaveValue('历史申报赛事')
-  await expect(page.locator('.manager-input input')).toHaveValue('何老师')
+  await expect(page.locator('.manager-input input')).toHaveValue('何老师、钱老师')
   await expect(page.getByText('计划书.pdf')).toBeVisible()
   await expect(page.getByText('名单.xlsx')).toBeVisible()
 
@@ -131,6 +136,8 @@ test('编辑模式回显详情（附件名解析）并更新申报', async ({ pa
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect.poll(() => state.updated).toBeTruthy()
   expect(state.updated.comp_name).toBe('修改后的申报')
+  expect(state.updated.manager_ids).toEqual([65089, 65090])
+  expect(state.updated.manager_id).toBe(65089)
   // 已有附件 URL 直接沿用，不触发上传
   expect(JSON.parse(state.updated.attachment_path).map(file => file.url)).toEqual([
     'http://mock/a_计划书.pdf', 'http://mock/b_名单.xlsx',

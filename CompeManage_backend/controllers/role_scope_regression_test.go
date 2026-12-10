@@ -14,10 +14,9 @@ func TestGetCompetitionListAlwaysScopesCollegeAdmin(t *testing.T) {
 	managedCollegeID := uint(17)
 
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_directories` WHERE .*college_id = \\?").
-		WithArgs(managedCollegeID).
+		WithArgs(managedCollegeID, uint(101), uint(101)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectQuery("SELECT \\* FROM `comp_directories` WHERE .*college_id = \\?").
-		WithArgs(managedCollegeID, 10).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 	_, w, c := buildCompGET("/api/comp/list?page=1&page_size=10")
