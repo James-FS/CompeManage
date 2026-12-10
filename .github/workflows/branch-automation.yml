@@ -1,10 +1,20 @@
 name: Branch automation
+run-name: >-
+  ${{
+    (inputs.mode == 'release' && format('Release {0}', inputs.slot || 'manual')) ||
+    (github.event.schedule == '17 16 * * 0-4' && 'Release 00:17') ||
+    (github.event.schedule == '17 4 * * 1-5' && 'Release 12:17') ||
+    (github.event.schedule == '17 10 * * 1-5' && 'Release 18:17') ||
+    'Integrate develop modules'
+  }}
 
 on:
   schedule:
     - cron: '3,18,33,48 * * * *'
-    # 12:17 and 18:17 Hong Kong time on weekdays.
-    - cron: '17 4,10 * * 1-5'
+    # 00:17, 12:17 and 18:17 Hong Kong time on weekdays.
+    - cron: '17 16 * * 0-4'
+    - cron: '17 4 * * 1-5'
+    - cron: '17 10 * * 1-5'
   workflow_dispatch:
     inputs:
       mode:
@@ -16,12 +26,15 @@ on:
       branch:
         description: Optional develop-branch to check again in integrate mode
         type: string
+      slot:
+        description: Hong Kong release time for a watchdog dispatch
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: branch-automation-${{ inputs.mode || (github.event.schedule == '17 4,10 * * 1-5' && 'release' || 'integrate') }}
+  group: branch-automation-${{ inputs.mode || (github.event_name == 'schedule' && github.event.schedule != '3,18,33,48 * * * *' && 'release' || 'integrate') }}
   cancel-in-progress: false
 
 jobs:
@@ -34,6 +47,7 @@ jobs:
       contents: write
       statuses: read
     outputs:
+      mode: ${{ steps.select.outputs.mode }}
       candidate: ${{ steps.select.outputs.candidate }}
       candidate_ref: ${{ steps.select.outputs.candidate_ref }}
       source: ${{ steps.select.outputs.source }}
@@ -50,7 +64,7 @@ jobs:
         run: bash .github/scripts/branch-automation.sh prepare
         env:
           GH_TOKEN: ${{ github.token }}
-          MODE: ${{ inputs.mode || (github.event.schedule == '17 4,10 * * 1-5' && 'release' || 'integrate') }}
+          MODE: ${{ inputs.mode || (github.event_name == 'schedule' && github.event.schedule != '3,18,33,48 * * * *' && 'release' || 'integrate') }}
           SELECTED_BRANCH: ${{ inputs.branch }}
 
   verify:
@@ -105,6 +119,9 @@ jobs:
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           TARGET: ${{ needs.prepare.outputs.target }}
           TARGET_SHA: ${{ needs.prepare.outputs.target_sha }}
+      - name: Release deferred because branch tips changed
+        if: steps.promote.outputs.deferred == 'true'
+        run: echo "The release watchdog can check the updated branches."
       - name: Record the verified develop commit
         if: steps.promote.outputs.promoted == 'true' && needs.prepare.outputs.target == 'develop' && needs.prepare.outputs.verification == 'full'
         env:
@@ -133,7 +150,7 @@ jobs:
   cleanup:
     name: Clean merged module branches
     needs: [prepare, promote]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && inputs.mode != 'release' && github.event.schedule != '17 4,10 * * 1-5' }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.mode == 'integrate' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
