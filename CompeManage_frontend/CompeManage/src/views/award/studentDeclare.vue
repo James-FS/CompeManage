@@ -82,6 +82,7 @@ const form = reactive({
 // 校验规则
 const rules = {
   compID: [{ required: true, message: '必须锁定一个具体的赛事', trigger: 'change' }],
+  teamName: [{ required: true, whitespace: true, message: '请填写获奖项目名称', trigger: 'blur' }],
   awardCategory: [{ required: true, message: '请选择获奖类别', trigger: 'change' }],
   awardLevel: [{ required: true, message: '请选择获奖等级', trigger: 'change' }],
   certImage: [{ required: true, message: '请至少上传一份证明材料', trigger: 'change' }],
@@ -522,7 +523,7 @@ onMounted(async () => {
 
           <div class="form-section">
             <div class="section-title">02 参赛信息</div>
-            <el-form-item label="参赛项目名称（选填）">
+            <el-form-item label="参赛项目名称" prop="teamName">
               <el-input v-model="form.teamName" maxlength="255" placeholder="请按获奖证明填写项目名称" />
             </el-form-item>
             <el-form-item label="赛道名称（选填）">

@@ -33,6 +33,9 @@ func TestParseAwardTemplateNotesAndReorderedColumns(t *testing.T) {
 	require.Len(t, oldParsed, 1)
 	require.Equal(t, "学院", oldParsed[0].College)
 	require.Empty(t, oldParsed[0].AdvisorUsernames)
+	missingProjectHeader := []string{"序号", "成员学号", "赛道名称", awardTimeHeader, "获奖类别", "获奖等级", "备注"}
+	_, err = parseAwardSheet([][]string{missingProjectHeader})
+	require.ErrorContains(t, err, "缺少表头 参赛项目名称")
 }
 
 func TestAwardEditingPermittedRolesAfterSourceCheck(t *testing.T) {
@@ -70,7 +73,7 @@ func TestAwardTemplateGeneration(t *testing.T) {
 	defer f.Close()
 	v, err := f.GetCellValue("Sheet1", "A22")
 	require.NoError(t, err)
-	require.Contains(t, v, "参赛项目名称和赛道名称可留空")
+	require.Contains(t, v, "参赛项目名称必填，赛道名称可留空")
 	h, err := f.GetCellValue("Sheet1", "H1")
 	require.NoError(t, err)
 	require.Equal(t, "指导教师工号", h)

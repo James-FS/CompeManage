@@ -24,6 +24,16 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestUnifiedRowsFlagMissingProjectNamesEvenWhenCompetitionDoesNotMatch(t *testing.T) {
+	rows := []AwardImportRow{
+		{CompID: 1, MatchStatus: "matched", ProjectName: " \t "},
+		{CompName: "不存在的赛事", MatchStatus: "unmatched", Error: "赛事不存在", ProjectName: ""},
+	}
+	require.NoError(t, validateUnifiedAwardRows(nil, rows, false))
+	require.Equal(t, "参赛项目名称不能为空", rows[0].Error)
+	require.Equal(t, "赛事不存在；参赛项目名称不能为空", rows[1].Error)
+}
+
 func TestUnifiedAwardMatching(t *testing.T) {
 	competitions := []AwardImportCompetition{
 		{ID: 1, CompName: "程序设计竞赛", CompCode: "0001", Year: 2025},

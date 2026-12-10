@@ -222,6 +222,14 @@ func TestAwardImportDeduplicatesProjectsMySQL(t *testing.T) {
 	require.NoError(t, database.InstallCacheInvalidationOutbox(db))
 
 	base := AwardImportRow{StudentNumber: student.Username, Name: student.Realname, College: student.College, AwardMonth: "2026.10", Category: "校级", AwardName: "一等奖"}
+	for _, projectName := range []string{"", " \t\n "} {
+		missingName := base
+		missingName.ProjectName = projectName
+		checked, bad, err := validateAwardRows(db, comp.ID, []AwardImportRow{missingName}, false)
+		require.NoError(t, err)
+		require.Equal(t, 1, bad)
+		require.Equal(t, "参赛项目名称不能为空", checked[0].Error)
+	}
 	rows := []AwardImportRow{base, base, base}
 	rows[0].ProjectName, rows[1].ProjectName, rows[2].ProjectName = "项目A", "项目B", " 项目B "
 	for i := range rows {

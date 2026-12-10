@@ -16,6 +16,18 @@ func supplementBodyNoAdvisors() map[string]interface{} {
 	return body
 }
 
+func TestSubmitSupplement_RequiresProjectName(t *testing.T) {
+	for _, projectName := range []string{"", " \t\n "} {
+		body := supplementBody()
+		body["team_name"] = projectName
+		_, w, c := buildAuthPOSTJSON(body)
+		c.Set("user_id", uint(11))
+		SubmitStudentAwardSupplement(c)
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Contains(t, w.Body.String(), "请填写获奖项目名称")
+	}
+}
+
 // advisors 为 nil + 赛事查询失败
 func TestSubmitSupplement_AdvisorsNilCompQueryError(t *testing.T) {
 	mock := setupRegDBMock(t)

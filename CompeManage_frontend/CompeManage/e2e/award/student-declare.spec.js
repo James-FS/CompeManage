@@ -89,10 +89,32 @@ test('个人申报使用本人信息，提交类别、项目、多位指导老�
   await page.screenshot({ path: 'test-results/student-declare-individual.png', fullPage: true })
 })
 
+test('学生申报和驳回重新申报均拒绝空白项目名称', async ({ page }) => {
+  const submitted = await setup(page)
+  await fillAward(page)
+  const projectName = page.getByPlaceholder('请按获奖证明填写项目名称')
+  await projectName.fill('   ')
+  await page.getByRole('button', { name: '确认提交' }).click()
+  await expect(page.getByText('请填写获奖项目名称', { exact: true })).toBeVisible()
+  expect(submitted()).toBeUndefined()
+
+  await page.evaluate(() => sessionStorage.setItem('resubmitAward', JSON.stringify({
+    comp_id: 7, award_id: 9, update_time: '2026-10-12T10:10:00+08:00', team_name: '   ', track: '',
+    participation_type: 'individual', award_category: '省级', award_level: '省级三等奖', award_name: '三等奖',
+    award_time: '2026-10-10T00:00:00+08:00', proof_url: '/proof.pdf', proof_urls: ['/proof.pdf'],
+    members: [{ name: '学生甲', stu_id: '00123', college: '学院甲', phone: '13800000001', email: 'a@example.com', is_leader: true }],
+  })))
+  await page.goto('/#/award/student/declare?comp_id=7&comp_name=数学建模竞赛')
+  await page.reload()
+  await expect(projectName).toHaveValue('   ')
+  await page.getByRole('button', { name: '确认提交' }).click()
+  await expect(page.getByText('请填写获奖项目名称', { exact: true })).toBeVisible()
+  expect(submitted()).toBeUndefined()
+})
+
 test('团队成员不能重复，切回个人赛清除队员，团队申报携带全体信息', async ({ page }) => {
   const submitted = await setup(page)
   await fillAward(page)
-  await page.getByPlaceholder('请按获奖证明填写项目名称').clear()
   await page.getByPlaceholder('请按获奖证明填写赛道名称').fill('创新赛道')
   await page.getByText('团队赛', { exact: true }).click()
   await expect(page.locator('.info-grid').first().getByText('请先选择队长')).toBeVisible()
@@ -111,7 +133,7 @@ test('团队成员不能重复，切回个人赛清除队员，团队申报携�
   await page.getByRole('button', { name: '确认提交' }).click()
   await expect.poll(submitted).toBeTruthy()
   expect(submitted().participation_type).toBe('team')
-  expect(submitted()).toMatchObject({ team_name: '', track: '创新赛道' })
+  expect(submitted()).toMatchObject({ team_name: '智能交通项目', track: '创新赛道' })
   expect(submitted().members.map(m => m.student_id)).toEqual(['00456', '00123'])
   expect(submitted().members.map(m => m.is_leader)).toEqual([true, false])
   await page.locator('.paper-header').scrollIntoViewIfNeeded()

@@ -671,6 +671,11 @@ func SubmitStudentAwardSupplement(c *gin.Context) {
 		utils.BadRequest(c, "请从我的申报打开原记录后重新提交")
 		return
 	}
+	req.TeamName = strings.TrimSpace(req.TeamName)
+	if req.TeamName == "" {
+		utils.BadRequest(c, "请填写获奖项目名称")
+		return
+	}
 
 	advisorJSON, err := json.Marshal(req.Advisors)
 	if err != nil {
@@ -717,7 +722,6 @@ func SubmitStudentAwardSupplement(c *gin.Context) {
 		req.AwardLevel = req.AwardCategory + req.AwardName
 	}
 
-	req.TeamName = strings.TrimSpace(req.TeamName)
 	req.Track = strings.TrimSpace(req.Track)
 	if len([]rune(req.TeamName)) > 255 || len([]rune(req.Track)) > 255 {
 		utils.BadRequest(c, "参赛项目名称和赛道名称不能超过255字")
