@@ -19,6 +19,10 @@ import (
 const awardExportApprovedStatus = "approved"
 const awardExportLegacyStatus = "1"
 
+func awardExportProjectOrder(awardAlias string) string {
+	return fmt.Sprintf("cd.year ASC, %s.award_time ASC, cd.comp_name ASC, %s.project_name ASC, %s.id ASC", awardAlias, awardAlias, awardAlias)
+}
+
 type awardExportMember struct {
 	AwardID              uint
 	Name, College        string
@@ -294,7 +298,7 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, year str
 		Joins("LEFT JOIN registers r ON r.id = awards.reg_id AND r.delete_time IS NULL").
 		Joins("LEFT JOIN users comp_manager ON comp_manager.id = cd.manager_id AND comp_manager.delete_time IS NULL").
 		Where("awards.delete_time IS NULL").Where("awards.status IN ?", awardExportFilterStatus()).
-		Order("cd.year ASC, awards.award_time ASC, cd.comp_name ASC, awards.project_name ASC, awards.id ASC")
+		Order(awardExportProjectOrder("awards"))
 	q = applyAwardExportCompetitionScope(q, scope)
 	if year != "" {
 		q = q.Where("cd.year = ?", year)
@@ -399,7 +403,7 @@ func buildAwardStudentRows(ctx context.Context, scope *UserAccessScope, year str
 		Joins("LEFT JOIN colleges sc ON sc.id = am.submitted_college_id").
 		Joins("LEFT JOIN users comp_manager ON comp_manager.id = cd.manager_id AND comp_manager.delete_time IS NULL").
 		Where("am.delete_time IS NULL").Where("a.status IN ?", awardExportFilterStatus()).
-		Order("cd.year ASC, a.award_time ASC, cd.comp_name ASC, a.project_name ASC, am.id ASC")
+		Order(awardExportProjectOrder("a") + ", am.id ASC")
 	q = applyAwardExportCompetitionScope(q, scope)
 	if year != "" {
 		q = q.Where("cd.year = ?", year)

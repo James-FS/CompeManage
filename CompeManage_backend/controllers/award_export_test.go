@@ -1,9 +1,13 @@
 package controllers
 
 import (
-	"CompeManage_backend/models"
+	"context"
+	"regexp"
 	"testing"
+	"time"
 
+	"CompeManage_backend/database"
+	"CompeManage_backend/models"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -82,6 +86,41 @@ func TestAwardJoinMembers(t *testing.T) {
 	names, colleges = awardJoinMembers([]awardExportMember{{AwardID: 1, Name: "张三"}})
 	require.Equal(t, "张三", names)
 	require.Empty(t, colleges)
+}
+
+func TestBuildAwardStudentRowsKeepsTeamMembersTogetherInProjectOrder(t *testing.T) {
+	sqlDB, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherRegexp))
+	require.NoError(t, err)
+	defer sqlDB.Close()
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB, SkipInitializeWithVersion: true}), &gorm.Config{})
+	require.NoError(t, err)
+
+	previousDB := database.DB
+	database.DB = db
+	defer func() { database.DB = previousDB }()
+
+	awardTime := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	columns := []string{
+		"student_number", "name", "college", "major", "remark", "award_id", "project_name", "track",
+		"award_level", "award_category", "award_name", "award_time", "comp_name", "competition_year",
+		"submitted_college_name", "comp_college",
+	}
+	rows := sqlmock.NewRows(columns).
+		AddRow("S001", "甲", "计算机学院", "计算机", "", 10, "同名项目", "", "国家级一等奖", "国家级", "一等奖", awardTime, "同一赛事", 2026, "计算机学院", "广州大学").
+		AddRow("S002", "乙", "计算机学院", "计算机", "", 10, "同名项目", "", "国家级一等奖", "国家级", "一等奖", awardTime, "同一赛事", 2026, "计算机学院", "广州大学").
+		AddRow("S003", "丙", "计算机学院", "计算机", "", 20, "同名项目", "", "国家级二等奖", "国家级", "二等奖", awardTime, "同一赛事", 2026, "计算机学院", "广州大学")
+	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY " + awardExportProjectOrder("a") + ", am.id ASC")).WillReturnRows(rows)
+
+	rowsByYear, err := buildAwardStudentRows(context.Background(), &UserAccessScope{RoleCode: "school_admin"}, "", 0)
+	require.NoError(t, err)
+	require.Len(t, rowsByYear[2026], 3)
+	require.Equal(t, "S001", rowsByYear[2026][0][2])
+	require.Equal(t, "S002", rowsByYear[2026][1][2])
+	require.Equal(t, "S003", rowsByYear[2026][2][2])
+	require.Equal(t, uint(10), rowsByYear[2026][0][12].(awardExportTrack).AwardID)
+	require.Equal(t, uint(10), rowsByYear[2026][1][12].(awardExportTrack).AwardID)
+	require.Equal(t, uint(20), rowsByYear[2026][2][12].(awardExportTrack).AwardID)
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 // P0：导出赛事范围过滤（校管全量 / 院管本院+校级+未分配 / 负责人按管理学院）
