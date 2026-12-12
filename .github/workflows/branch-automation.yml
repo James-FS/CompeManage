@@ -75,7 +75,7 @@ jobs:
       revision: ${{ needs.prepare.outputs.candidate }}
 
   verify_docs:
-    name: Check changed documentation
+    name: Check documentation and skills
     needs: prepare
     if: needs.prepare.outputs.verification == 'docs'
     runs-on: ubuntu-latest
@@ -83,17 +83,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
           ref: ${{ needs.prepare.outputs.candidate }}
-          path: candidate
-          fetch-depth: 0
           persist-credentials: false
-      - name: Verify local paths and chapter links
-        env:
-          BASE: ${{ needs.prepare.outputs.target_sha }}
-        run: python3 .github/scripts/check-doc-links.py candidate "$BASE"
+      - run: python3 -m pip install PyYAML
+      - run: python3 .github/scripts/check-doc-links.py .
+      - run: python3 .github/scripts/check-skills.py
 
   promote:
     needs: [prepare, verify, verify_docs]

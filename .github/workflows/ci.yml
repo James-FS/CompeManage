@@ -21,6 +21,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  documentation:
+    if: github.event_name != 'workflow_dispatch' || inputs.revision != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - run: python3 -m pip install PyYAML
+      - run: python3 .github/scripts/check-doc-links.py .
+      - run: python3 .github/scripts/check-skills.py
+      - run: python3 .github/scripts/test-docs.py
+
   backend:
     if: github.event_name != 'workflow_dispatch' || inputs.revision != ''
     runs-on: ubuntu-latest
