@@ -1,0 +1,4 @@
+interface:
+  display_name: "CompeManage 代码审查"
+  short_description: "只读审查项目变更，核对权限、接口契约、数据一致性和回归风险"
+  default_prompt: "请用 $compemanage-review 只读审查当前未提交的改动。"

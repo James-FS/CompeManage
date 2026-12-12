@@ -1,0 +1,49 @@
+name: 技术优化
+description: 提供现状证据、优化目标和验证方法。
+title: '【模块名】'
+body:
+  - type: markdown
+    attributes:
+      value: 请替换标题中的模块名并补充具体技术优化。截图和日志请先脱敏。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 当前问题
+      description: 说明受影响的模块和触发条件。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 现有证据
+      description: 提供可复现步骤、测量数据或代码位置。
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: 约束条件
+      description: 哪些接口、数据或行为必须保持不变？
+    validations:
+      required: true
+  - type: textarea
+    id: benefit
+    attributes:
+      label: 预期收益
+      description: 说明预期改善和可验收的目标。
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: 验证方法
+      description: 如何在相同条件下对比改动前后的结果？
+    validations:
+      required: true
+  - type: textarea
+    id: excluded
+    attributes:
+      label: 范围外事项
+      description: 列出本次不处理的内容，没有时填“无”。
+    validations:
+      required: true

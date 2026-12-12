@@ -1,4 +1,4 @@
-"""Check local Markdown links affected by a documentation update."""
+"""Check local Markdown links across the repository."""
 
 import re
 import subprocess
@@ -9,7 +9,6 @@ from urllib.parse import unquote, urlsplit
 
 
 ROOT = Path(sys.argv[1]).resolve()
-BASE = sys.argv[2]
 LINK = re.compile(
     r"""!?\[[^\]\n]+\]\(\s*(<[^>]+>|[^()\s]+)\s*(?:["'][^\n]*?["'])?\)"""
     r"""|^ {0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)"""
@@ -56,8 +55,8 @@ def anchors(path):
 
 
 def main():
-    changed = git_paths("diff", "--no-renames", "--name-only", "-z", BASE, "HEAD", "--", "*.md")
-    files = git_paths("ls-files", "-z", "--", "*.md")
+    files = git_paths("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md")
+    files -= git_paths("ls-files", "-z", "--deleted", "--", "*.md")
     checked = 0
     errors = []
     for file in sorted(files):
@@ -72,8 +71,6 @@ def main():
                     if name.startswith("/")
                     else (file.parent / name).resolve() if name else file
                 )
-                if file not in changed and target not in changed:
-                    continue
                 checked += 1
                 missing_path = not target.is_relative_to(ROOT) or not target.exists()
                 missing_anchor = (
@@ -82,7 +79,7 @@ def main():
                 )
                 if missing_path or missing_anchor:
                     errors.append(f"{file.relative_to(ROOT)}:{number}: {match[0]}")
-    print(f"Checked {checked} local links involving {len(changed)} changed Markdown files.")
+    print(f"Checked {checked} local links in {len(files)} Markdown files.")
     if errors:
         print("\n".join(errors))
         return 1
