@@ -1,30 +1,12 @@
 ---
 name: grilling
-description: Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.
+description: 用户要求推敲方案或需要分轮确认影响实现的业务决策时使用。范围明确的常规修改直接按开发流程处理。
 ---
 
-Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.
+# 方案访谈
 
-Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the questions you can ask _now_ without guessing at answers you haven't heard yet. Ask the whole frontier in one round: number each question and give your recommended answer. Then wait for the user's answers before the next round.
+先查相关代码、测试和业务文档，区分已有事实与待定规则。能自行查明的事实直接核对。
 
-Format a round like so:
-
-```
-❓ **Q1** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
-
-➡️ <your recommended answer>
-
----
-
-❓ **Q2** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
-
-➡️ <your recommended answer>
-```
-
-Word each question so "yes" accepts your recommended answer.
-
-Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
-
-Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), dispatch a sub-agent with a fresh context window to find it; don't ask the user for anything you could look up yourself. The _decisions_ are the user's: put each to them and wait.
-
-The session is done when the frontier is empty: every branch of the design tree visited, every fact looked up, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding.
+1. 只问会改变权限、数据范围、历史处理、实现范围或验收结果的问题。先问前置决定，同一轮合并互不依赖的问题。
+2. 每题说明具体场景、推荐选项及其影响。等待回答后再判断是否需要追问，跳过已回答或已失效的问题。
+3. 决策足够时停止访谈，汇总已确认规则、范围外事项和可验证的验收场景。仅要求讨论时到此为止。已授权实施且关键歧义已消除时按项目流程说明方案并继续。

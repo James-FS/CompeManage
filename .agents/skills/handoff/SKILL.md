@@ -1,18 +1,16 @@
 ---
 name: handoff
-description: Compact the current conversation into a handoff document for another agent to pick up.
-argument-hint: "What will the next session be used for?"
-disable-model-invocation: true
+description: 用户要求交接任务或换会话继续开发时，生成脱敏的临时交接文档。
 ---
 
-Write a handoff document summarising the current conversation so a fresh agent can continue the work. Save to the temporary directory of the user's OS (`$TMPDIR`, else `/tmp`; `%TEMP%` on Windows) - not the current workspace.
+# 任务交接
 
-Start the document with the date and time you wrote it, and tell the next agent that every claim was true then but may have moved on: check any state (branches, PRs, issues) before acting on it.
+按用户指定的接手目标整理。先用 git worktree list、git status --short --branch 和 git rev-parse HEAD 核对现场。用带时间戳的独立 Markdown 文件保存到系统临时目录（Windows 使用 %TEMP%），返回文件路径。不要写入仓库，不记录密钥、个人信息或原始敏感日志。
 
-Include a "suggested skills" section in the document, naming which skills the next agent should call the Skill tool for.
+首行写日期、时间和时区。提醒接手者先复核工作树、提交、Issue 和 PR 状态。按实际情况记录以下内容，已有材料直接引用路径或链接。
 
-Do not duplicate content already captured in other artifacts (specs, plans, ADRs, issues, commits, diffs). Reference them by path or URL instead.
-
-Redact any sensitive information, such as API keys, passwords, or personally identifiable information.
-
-If the user passed arguments, treat them as a description of what the next session will focus on and tailor the doc accordingly.
+- 任务目标、验收条件、用户确认的决定及原因、禁止事项和 Git 授权范围。交接文档本身不授予操作权限。
+- 工作树绝对路径、分支、HEAD 和已知基准提交。区分已提交、已暂存、未暂存及未跟踪文件，标清其他任务的改动和归属未明的内容。
+- 已完成事项、关键文件、已排除的方向和证据。
+- 已运行的命令、执行目录、结果、未验证风险及阻塞原因。
+- 剩余事项和下一步建议，按需推荐相关技能。

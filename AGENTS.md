@@ -1,6 +1,6 @@
 # CompeManage 工作区指引
 
-从仓库根目录核对 Git 变更。在对应应用目录验证。先按任务查[文档中心](docs/README.md)，用 `rg -n -F` 搜原文，只读相关章节、调用方和测试。合仓前的历史查相应旧仓库。
+从当前任务的工作树根目录核对 Git 变更，在对应应用目录验证。按下表选入口，找不到时查[文档中心](docs/README.md)。用 `rg -n -F` 搜原文，只读相关章节、调用方和测试。合仓前的历史查相应旧仓库。
 
 ## 按任务定位
 
@@ -8,7 +8,8 @@
 | --- | --- |
 | 启动或部署 | [本地启动](README.md#本地快速启动) · [部署与运维](docs/development/部署与运维.md) |
 | 修改代码 | [编码规范](docs/development/编码规范.md)及对应的[前端](docs/development/前端开发.md)或[后端](docs/development/后端开发.md)指南 |
-| 找页面、接口、处理函数和测试 | [功能地图](docs/project/功能地图.md) |
+| 只读咨询或审查 | 从指定文件、差异或[功能地图](docs/project/功能地图.md)定位实现，按问题追查调用方 |
+| 纯文档修改 | 核对目标章节、引用方、链接和涉及的命令 |
 | 判断角色授权、审核状态、数据范围和导出口径 | [角色与权限参考](docs/business/角色与权限参考.md) · [数据流转与权限速查](docs/business/数据流转与权限速查.md) |
 | 遇到熟悉的错误 | 按报错、页面文字或 API 搜[排查案例](docs/knowledge/troubleshooting/)，再核对源码 |
 | 创建或处理 Issue | 按[Issue 与 AI 修复](docs/development/Git与GitHub协作.md#issue-与-ai-修复)填写模块标题、核对验收条件、关联提交 |
@@ -25,10 +26,9 @@
 
 ## Git 操作
 
-- 默认分支 `main`。空闲时停在 `develop`。每次开始新的开发任务前，即使刚回切过，也要按[新任务同步流程](docs/development/Git与GitHub协作.md#本地分支与拉取)检查工作区、刷新远端并快进本地 `develop`，再在原目录从最新 `origin/develop` 切出 `develop-<模块名>`。继续同一任务沿用已有分支。
-- 仅要求拉取时先检查状态并执行 `git fetch origin --prune`，无进行中任务且工作区干净时快进 `develop`。有改动或分叉时保留现场并说明差异。
-- 用户要求上传或推送时按指定范围执行。未指定时包括工作区全部可提交改动和对应分支未推送提交。只提交本次改动时仅暂存本次内容。按目的逐批核对、提交、推送，按当次指令合并。详见 [Git 与 GitHub 协作](docs/development/Git与GitHub协作.md)。
-- 本轮推送完成后确认远端包含当前提交且工作区干净，主动[回切 develop](docs/development/Git与GitHub协作.md#推送后回切-develop)。用户要求留在当前分支时遵从。删除分支前另查[清理条件](docs/development/Git与GitHub协作.md#模块分支清理)。
+- 新任务按[本地分支与拉取](docs/development/Git与GitHub协作.md#本地分支与拉取)检查状态、工作树和远端。其他任务占用当前目录时用[独立工作树](docs/development/Git与GitHub协作.md#并行开发)，继续任务回到原工作树。禁止切换、暂存或搁置其他任务的改动。
+- 仅经授权推送。按[提交与推送](docs/development/Git与GitHub协作.md#提交与推送)核对范围和远端分支。`develop-*` 会自动排队集成，临时保存用 `wip/*`，等待审查用 `review/*`。
+- 推送后[按工作树收尾](docs/development/Git与GitHub协作.md#推送后回切-develop)，删除分支前核对[清理条件](docs/development/Git与GitHub协作.md#模块分支清理)。
 
 ## 禁止过度防御性编程
 
