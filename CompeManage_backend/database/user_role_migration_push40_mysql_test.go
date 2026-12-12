@@ -1,6 +1,7 @@
 package database
 
 import (
+	"gorm.io/gorm"
 	"testing"
 
 	"CompeManage_backend/models"
@@ -14,7 +15,7 @@ import (
 func seedMigrationAnomalies(t *testing.T) {
 	t.Helper()
 	// assignMissingRoles 需要核心角色（guest 等），先补齐
-	(&permissionSeed{db: DB}).ensureCoreRoles()
+	assert.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return runPermissionSeed(tx, false, (*permissionSeed).ensureCoreRoles) }))
 	// managed_college_id 有外键、backfill 按学院名匹配——先建学院
 	for _, name := range []string{"计算机学院", "数学学院", "外语学院"} {
 		require.NoError(t, DB.Create(&models.College{Name: name}).Error)

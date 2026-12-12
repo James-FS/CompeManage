@@ -75,7 +75,7 @@ func newSeedMySQLTestDB(t *testing.T) *gorm.DB {
 func TestInitDataMySQL_FreshSeedThenIdempotent(t *testing.T) {
 	db := newSeedMySQLTestDB(t)
 
-	InitData() // 空库 → 全量种子
+	require.NoError(t, InitData()) // 空库 → 全量种子
 
 	var validColleges int64
 	require.NoError(t, db.Model(&models.College{}).Where("is_valid = ?", true).Count(&validColleges).Error)
@@ -98,7 +98,7 @@ func TestInitDataMySQL_FreshSeedThenIdempotent(t *testing.T) {
 	require.Zero(t, linkCount)
 
 	// 用户表仍为空，重启时也应进入权限补齐流程。
-	InitData()
+	require.NoError(t, InitData())
 
 	var userCount2 int64
 	require.NoError(t, db.Unscoped().Model(&models.User{}).Count(&userCount2).Error)
@@ -118,7 +118,7 @@ func TestInitDataMySQL_FreshSeedThenIdempotent(t *testing.T) {
 	deletedStudent := models.User{Username: "900006", Realname: "历史测试账号", IdentityType: "student"}
 	require.NoError(t, db.Create(&deletedStudent).Error)
 	require.NoError(t, db.Delete(&deletedStudent).Error)
-	InitData()
+	require.NoError(t, InitData())
 	var archived models.User
 	require.NoError(t, db.Unscoped().First(&archived, deletedStudent.ID).Error)
 	require.True(t, archived.DeletedAt.Valid)
@@ -129,7 +129,7 @@ func TestInitDataMySQL_PreservesDisabledCollege(t *testing.T) {
 	college := models.College{ID: 2, Name: "数学学院", IsValid: false}
 	require.NoError(t, db.Create(&college).Error)
 
-	InitData()
+	require.NoError(t, InitData())
 
 	require.NoError(t, db.First(&college, college.ID).Error)
 	require.False(t, college.IsValid)
@@ -138,7 +138,7 @@ func TestInitDataMySQL_PreservesDisabledCollege(t *testing.T) {
 // 用户角色迁移：异常数据 → 报告 → 迁移 → 校验
 func TestUserRoleMigrationMySQL_FullCycle(t *testing.T) {
 	db := newSeedMySQLTestDB(t)
-	InitData()
+	require.NoError(t, InitData())
 
 	var studentRole, teacherRole, collegeAdminRole models.Role
 	require.NoError(t, db.Where("role_code = ?", "student").First(&studentRole).Error)
@@ -217,7 +217,7 @@ func TestUserRoleMigrationMySQL_FullCycle(t *testing.T) {
 
 func TestInitDataMySQL_PreservesRolePermissionChanges(t *testing.T) {
 	db := newSeedMySQLTestDB(t)
-	InitData()
+	require.NoError(t, InitData())
 
 	var role models.Role
 	require.NoError(t, db.Where("role_code = ?", "competition_manager").First(&role).Error)
@@ -229,7 +229,7 @@ func TestInitDataMySQL_PreservesRolePermissionChanges(t *testing.T) {
 	require.NoError(t, db.First(&role, role.ID).Error)
 	version := role.PermissionVersion
 
-	InitData()
+	require.NoError(t, InitData())
 	var count int64
 	require.NoError(t, db.Model(&models.RolePermission{}).
 		Where("role_id = ? AND permission_id = ?", role.ID, permission.ID).Count(&count).Error)
@@ -240,7 +240,7 @@ func TestInitDataMySQL_PreservesRolePermissionChanges(t *testing.T) {
 
 func TestCollegeAdvisorDefaultsUpgradesOnceMySQL(t *testing.T) {
 	db := newSeedMySQLTestDB(t)
-	InitData()
+	require.NoError(t, InitData())
 	var role models.Role
 	require.NoError(t, db.Where("role_code = ?", "college_admin").First(&role).Error)
 	var permission models.Permission
@@ -256,10 +256,10 @@ func TestCollegeAdvisorDefaultsUpgradesOnceMySQL(t *testing.T) {
 		return count
 	}
 	removeGrant()
-	InitData()
+	require.NoError(t, InitData())
 	require.EqualValues(t, 1, countGrant())
 	removeGrant()
-	InitData()
+	require.NoError(t, InitData())
 	require.Zero(t, countGrant())
 }
 
@@ -290,4 +290,27 @@ func TestCacheOutboxFollowsBusinessTransactionMySQL(t *testing.T) {
 	for _, event := range events {
 		require.Equal(t, models.NoticeListCache, event.Namespace)
 	}
+}
+
+func TestInitDataMySQL_ConcurrentAndRollback(t *testing.T) {
+	db := newSeedMySQLTestDB(t)
+	require.NoError(t, db.Exec("RENAME TABLE role_permissions TO saved_grants").Error)
+	require.ErrorContains(t, InitData(), "role_permissions")
+	var n int64
+	for _, table := range []string{"permissions", "roles", "colleges"} {
+		require.NoError(t, db.Table(table).Count(&n).Error)
+		require.Zero(t, n)
+	}
+	require.NoError(t, db.Exec("RENAME TABLE saved_grants TO role_permissions").Error)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- InitData() }()
+	}
+	first, second := <-results, <-results
+	require.NoError(t, first)
+	require.NoError(t, second)
+	require.NoError(t, db.Table("roles").Count(&n).Error)
+	require.EqualValues(t, 7, n)
+	require.NoError(t, db.Exec("RENAME TABLE role_permissions TO missing_grants").Error)
+	require.ErrorContains(t, InitData(), "role_permissions")
 }

@@ -10,6 +10,7 @@ import (
 	"CompeManage_backend/utils"
 	"context"
 	"log"
+	"net"
 	"os"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 )
 
 func main() {
+	start := time.Now()
 	// 加载环境变量
 	if err := godotenv.Load(); err != nil {
 		log.Println("提示：未找到.env文件，将使用默认配置")
@@ -27,6 +29,7 @@ func main() {
 	// 初始化配置
 	config.Init()
 	logger.SetupLogger()
+	logger.Info("配置加载完成", "环境", config.GetEnvironment(), "耗时", time.Since(start).String())
 	if len(os.Args) == 2 && os.Args[1] == "migrate-award-proof-url" {
 		database.InitWithoutMigrate()
 		if err := database.MigrateAwardProofURL(database.GetDB()); err != nil {
@@ -35,17 +38,31 @@ func main() {
 		log.Println("已确认 awards.proof_url 为 TEXT")
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "migrate" {
+		if err := database.Migrate(); err != nil {
+			logger.Fatal("数据库迁移失败", "error", err)
+		}
+		return
+	}
 	// 连接数据库
 	database.Init()
-	database.InitData()
+	stage := time.Now()
+	if err := database.InitData(); err != nil {
+		logger.Fatal("基础数据初始化失败", "error", err)
+	}
+	logger.Info("基础数据检查", "耗时", time.Since(stage).String())
+	stage = time.Now()
 	if err := database.InstallCacheInvalidationOutbox(database.GetDB()); err != nil {
 		log.Fatalf("初始化缓存失效队列失败：%v", err)
 	}
-	// 连接redis
+	logger.Info("缓存失效队列初始化完成", "耗时", time.Since(stage).String())
+	go database.PrepareUserListIndexes(database.GetDB())
 	middleware.InitRedis()
 	defer middleware.CloseRedis()
 	defer middleware.StartCacheInvalidationWorker(database.GetDB(), time.Second)()
-	// 创建Gin引擎（开发环境用gin.Default，生产可改为gin.ReleaseMode）
+	stage = time.Now()
+	// 只关闭逐条路由输出，保留 Gin 的请求日志和调试警告。
+	gin.DebugPrintRouteFunc = func(string, string, string, int) {}
 	r := gin.Default()
 	if config.GetEnvironment() != "prod" {
 		pprof.Register(r)
@@ -57,6 +74,8 @@ func main() {
 
 	// 注册路由
 	routes.SetupRoutes(r)
+	logger.Info("HTTP 路由注册完成", "数量", len(r.Routes()), "耗时", time.Since(stage).String())
+	stage = time.Now()
 	defer utils.StartCompStatusScheduler(5*time.Minute, func() {
 		middleware.InvalidateCaches(context.Background(), middleware.CompetitionListCache, middleware.DashboardCache)
 	})()
@@ -66,10 +85,14 @@ func main() {
 	// datasource.StartPostgradScheduler(6 * time.Hour) // 每6小时全量同步研究生数据
 	datasource.StartCollegeScheduler(6 * time.Hour)    // 每6小时全量同步组织机构数据
 	datasource.StartDepartmentScheduler(6 * time.Hour) // 每6小时全量同步部门数据
-	// 启动服务
+	logger.Info("定时任务已启动", "耗时", time.Since(stage).String())
 	port := config.GetString("server.port")
-	log.Printf("服务器启动：http://localhost:%s", port)
-	if err := r.Run(":" + port); err != nil {
+	listener, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		logger.Fatal("端口监听失败", "端口", port, "error", err)
+	}
+	logger.Info("HTTP 服务已监听", "地址", "http://localhost:"+port, "启动总耗时", time.Since(start).String())
+	if err := r.RunListener(listener); err != nil {
 		log.Fatalf("服务器启动失败：%v", err)
 	}
 }
