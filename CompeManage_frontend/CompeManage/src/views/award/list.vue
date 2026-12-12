@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Download, Upload, Trophy, Calendar, User, Setting, Search, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -87,6 +87,21 @@ const goImport = (id) => {
 const exporting = ref(false)
 // 2026-12-02 方案A：按赛事筛选（一个赛事一个附件）
 const exportCompID = ref('')
+const exportCompetitions = ref([])
+if (userStore.role === 'college_admin') {
+  watch(() => filters.value.year, async (year, _, onCleanup) => {
+    let active = true
+    onCleanup(() => { active = false })
+    exportCompID.value = ''
+    exportCompetitions.value = []
+    try {
+      const res = await api.getAwardCompList({ export_only: 1, year })
+      if (active) exportCompetitions.value = res.data.list
+    } catch (error) {
+      ElMessage.error('加载可导出赛事失败: ' + error.message)
+    }
+  }, { immediate: true })
+}
 async function downloadExport(kind) {
   exporting.value = true
   try {
@@ -204,7 +219,7 @@ onMounted(fetchList)
         </el-button>
       </el-tooltip>
       <el-select v-model="exportCompID" placeholder="选择赛事（留空导全部）" clearable style="width: 200px; margin-right: 10px;">
-        <el-option v-for="comp in compList" :key="comp.id" :label="comp.comp_name" :value="comp.id" />
+        <el-option v-for="comp in (userStore.role === 'college_admin' ? exportCompetitions : compList)" :key="comp.id" :label="comp.comp_name" :value="comp.id" />
       </el-select>
       <el-button type="success" :icon="Download" :loading="exporting" @click="downloadExport('projects')">
         导出附件1：省级以上获奖项目一览表

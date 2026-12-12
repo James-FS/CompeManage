@@ -15,18 +15,28 @@ func applyAwardAuditScope(query *gorm.DB, scope *UserAccessScope, competitionAli
 	if !scope.IsCollegeAdmin() {
 		return applyCompetitionScope(query, scope, competitionAlias)
 	}
+	return applyAwardCollegeScope(query, scope, competitionAlias, "awards", false)
+}
+
+// 学生申报按审核归属，附件中其他来源还允许院管理员导出明确指派的赛事。
+func applyAwardCollegeScope(query *gorm.DB, scope *UserAccessScope, competitionAlias, awardAlias string, includeAssigned bool) *gorm.DB {
 	if scope.ManagedCollegeID == nil {
 		return query.Where("1 = 0")
 	}
-	return query.Where(`CASE
-		WHEN awards.source = 'supplement' AND COALESCE(`+competitionAlias+`.manager_id, 0) = 0 THEN EXISTS (
+	condition := `CASE
+		WHEN ` + awardAlias + `.source = 'supplement' AND COALESCE(` + competitionAlias + `.manager_id, 0) = 0 THEN EXISTS (
 			SELECT 1 FROM award_members AS leader
 			JOIN colleges ON colleges.name = leader.college AND colleges.is_valid = TRUE
-			WHERE leader.award_id = awards.id AND leader.is_leader = TRUE
+			WHERE leader.award_id = ` + awardAlias + `.id AND leader.is_leader = TRUE
 				AND leader.delete_time IS NULL AND colleges.id = ?
 		)
-		ELSE `+competitionAlias+`.college_id = ?
-	END`, *scope.ManagedCollegeID, *scope.ManagedCollegeID)
+		ELSE ` + competitionAlias + `.college_id = ?
+	END`
+	id := *scope.ManagedCollegeID
+	if includeAssigned {
+		return query.Where("("+condition+" OR ("+awardAlias+".source <> 'supplement' AND "+competitionManagerMatch(competitionAlias, "?")+"))", id, id, scope.UserID, scope.UserID)
+	}
+	return query.Where(condition, id, id)
 }
 
 func awardAuditQuery(db *gorm.DB) *gorm.DB {

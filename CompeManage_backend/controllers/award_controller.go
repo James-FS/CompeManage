@@ -132,6 +132,11 @@ func GetAwardCompList(c *gin.Context) {
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("size", "10"))
+	if scope.IsCollegeAdmin() && c.Query("export_only") == "1" {
+		listAwardExportCompetitions(c, scope)
+		return
+	}
+
 	offset := (page - 1) * pageSize
 
 	var comps []models.CompDirectory
