@@ -4,12 +4,13 @@ import api from '@/api'
 import { ElMessage } from 'element-plus'
 const props = defineProps({ awardId: { type: Number, required: true } })
 const visible = ref(false), loading = ref(false), changes = ref([])
-const fields = { project_name: '项目名称', award_category: '获奖类别', award_name: '获奖等级', award_time: '获奖日期', proof_url: '获奖证明', remark: '备注', status: '状态' }
+const fields = { source: '来源', track: '赛道', project_name: '项目名称', award_category: '获奖类别', award_name: '获奖等级', award_time: '获奖日期', proof_url: '获奖证明', remark: '备注', status: '状态' }
 const statuses = { draft: '待审核', rejected: '已退回', approved: '已通过' }
 function rows(change) {
   try {
     const before = JSON.parse(change.before), after = JSON.parse(change.after)
     const display = (key, value) => {
+      if (key === 'source') return { supplement: '学生申报', import: '管理端导入' }[value] || value
       if (key === 'status') return statuses[value] || value
       return Array.isArray(value) ? value.join('、') : value || '空'
     }

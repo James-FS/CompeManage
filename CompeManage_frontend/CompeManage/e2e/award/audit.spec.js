@@ -70,3 +70,20 @@ test('详情审核 403 只提示一次，取消确认不会发起审核', async 
   await expect(page.locator('.el-message')).toHaveCount(1)
   await expect(page.locator('.el-message')).toHaveText('赛事不存在或不在可访问范围')
 })
+
+test('单独审核导入证明，提交当前版本', async ({ page }) => {
+  await setup(page)
+  const version = '2026-12-01T10:00:00+08:00'
+  await page.route('**/api/award/audit/list**', route => {
+    const proof = new URL(route.request().url()).searchParams.get('source') === 'proof'
+    const list = proof ? [{ id: 8, status: 0, project_name: '测试项目', update_time: version, proof_urls: ['/proof.pdf'] }] : []
+    return route.fulfill({ json: { code: 200, data: { list, total: list.length } } })
+  })
+  await page.goto('/#/award/audit')
+  await page.getByText('导入获奖证明', { exact: true }).click()
+  await page.getByRole('button', { name: '审核证明' }).click()
+  await expect(page.getByText('proof.pdf')).toBeVisible()
+  const request = page.waitForRequest('**/api/award/audit/8/proofs')
+  await page.getByRole('button', { name: '通过并锁定' }).click()
+  expect((await request).postDataJSON()).toMatchObject({ status: 'approved', update_time: version })
+})

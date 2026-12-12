@@ -97,6 +97,8 @@ const markRowChanged = (row, key) => {
   if (row.import_status === 'imported' || row.import_status === 'existing') row.import_row_key = newImportRowKey()
   row.import_status = ''
   row.duplicate_decision = ''
+  delete row.merge_award_id
+  delete row.merge_version
   row.duplicate_award_ids = []
   row.possible_duplicates = []
   if (isUnified.value && key === 'comp_name') {
@@ -128,6 +130,7 @@ const previewStudent = async row => {
     if (isCurrentRow() && error.code !== 'ERR_CANCELED') row.student_error = errorMessage(error)
   }
 }
+const mergeCount = computed(() => pendingRows.value.filter(row => !row.error && !row.existing && row.duplicate_decision === 'merge').length)
 const readyCount = computed(() => pendingRows.value.filter(row => !row.error && !row.existing && !row.duplicate && row.match_status === 'matched').length)
 const processableCount = computed(() => pendingRows.value.filter(row => !row.error && row.match_status === 'matched').length)
 const competitionSummaries = computed(() => {
@@ -171,6 +174,7 @@ const unifiedImportButtonText = computed(() => {
   if (!tableData.value.length) return fileName.value ? '文件中没有可导入的数据' : '请先上传 Excel 文件'
   if (!pendingRows.value.length) return '本批数据已处理完成'
   if (!previewValidated.value) return validationIssue.value ? '校验失败，请重试' : '请先匹配赛事并校验'
+  if (mergeCount.value) return `确认导入 ${readyCount.value} 行（含合并 ${mergeCount.value} 行）`
   if (readyCount.value > 0) return `导入可新增的 ${readyCount.value} 行`
   if (pendingDuplicateCount.value > 0) return `确认跳过 ${pendingDuplicateCount.value} 条重复记录`
   return '暂无可导入数据'
@@ -195,7 +199,7 @@ const chooseCompetition = (group, id) => {
   void previewImport()
 }
 const importState = row => {
-  if (row.import_status === 'imported') return { label: '导入成功', type: 'success' }
+  if (row.import_status === 'imported') return { label: row.duplicate_decision === 'merge' ? '合并成功' : '导入成功', type: 'success' }
   if (row.import_status === 'existing') return { label: row.duplicate ? '重复，已跳过' : '已存在，已跳过', type: 'info' }
   if (row.import_status === 'failed') return { label: '导入失败', type: 'danger' }
   if (isUnified.value && previewValidated.value && !row.error) {
@@ -547,7 +551,11 @@ const handleFileChange = async file => {
   if (parsed) await previewImport()
 }
 const importPayload = rows => rows.map(({ _rowKey, sequence, comp_year, comp_code, competition, candidates, team_members, possible_duplicates, ...row }) => row)
-const confirmDuplicate = row => {
+const confirmDuplicate = (row, choice) => {
+  const target = row.possible_duplicates.find(award => award.id === choice)
+  row.duplicate_decision = target ? 'merge' : choice
+  row.merge_award_id = target?.id
+  row.merge_version = target?.update_time
   row.duplicate_award_ids = row.possible_duplicates.map(award => award.id)
   void previewImport()
 }
@@ -577,7 +585,7 @@ const previewImport = async () => {
     importYear.value = res.data.import_year || importYear.value
     saveValidationReport('preview', rows, res.data)
     previewValidated.value = true
-    ElMessage.success(`校验完成，${res.data.ready_count || 0} 行可新增，${res.data.existing_count || 0} 行重复，${res.data.fail_count || 0} 行失败`)
+    ElMessage.success(`校验完成，${res.data.ready_count || 0} 行可导入，${res.data.existing_count || 0} 行重复，${res.data.fail_count || 0} 行失败`)
   } catch (error) {
     if (version !== draftVersion || error.code === 'ERR_CANCELED') return
     const { status, detail, requestID } = readRequestFailure(error)
@@ -694,7 +702,7 @@ watch(() => route.fullPath, () => {
           <el-button type="primary" size="default" :disabled="loading || !tableData.length" @click="openDetails()">查看全部明细</el-button>
           <el-button type="danger" size="default" :disabled="loading || !validationErrorCount" @click="openDetails(null, true)">查看问题</el-button>
         </div>
-        <span class="summary-counts">共 {{ tableData.length }} 条｜可新增 {{ previewValidated ? readyCount : pendingRows.length ? '待校验' : 0 }} 条｜重复 {{ duplicateCount }} 条｜待修正 {{ validationErrorCount }} 条</span>
+        <span class="summary-counts">共 {{ tableData.length }} 条｜{{ mergeCount ? "可导入" : "可新增" }} {{ previewValidated ? readyCount : pendingRows.length ? '待校验' : 0 }} 条｜重复 {{ duplicateCount }} 条｜待修正 {{ validationErrorCount }} 条</span>
       </div>
       <div v-if="loading" class="unified-actions">
         <span role="status">{{ loadingText }}</span>
@@ -717,7 +725,7 @@ watch(() => route.fullPath, () => {
           </template>
         </el-table-column>
         <el-table-column prop="total" label="总行数" width="80" />
-        <el-table-column prop="ready" label="可新增" width="80" />
+        <el-table-column prop="ready" label="可导入" width="80" />
         <el-table-column prop="success" label="已导入" width="80" />
         <el-table-column prop="existing" label="重复" width="70" />
         <el-table-column label="失败" width="70"><template #default="{ row }"><el-button v-if="row.failed" link type="danger" :disabled="loading" @click="openDetails(row, true)">{{ row.failed }}</el-button><span v-else>0</span></template></el-table-column>
@@ -822,14 +830,22 @@ watch(() => route.fullPath, () => {
         <el-table-column label="校验结果" min-width="260">
           <template #default="{ row }">
             <div>{{ row.error }}</div>
-            <template v-if="row.possible_duplicates?.length">
+            <template v-if="row.possible_duplicates?.length && !['imported', 'existing'].includes(row.import_status)">
               <div v-for="award in row.possible_duplicates" :key="award.id">
-                #{{ award.id }} {{ award.project_name || '未填项目名' }} · {{ award.track || '未填赛道' }} · {{ award.status === 'draft' ? '待审核' : '已通过' }}
+                <template v-if="award.source === 'supplement' && !award.can_merge">
+                  #{{ award.id }} 学生申报不在审核范围内，请联系校级管理员核对。
+                </template>
+                <template v-else>
+                  #{{ award.id }} {{ award.source === 'supplement' ? '学生申报' : '已有获奖' }} · {{ award.project_name || '未填项目名' }} · {{ award.track || '未填赛道' }} · {{ award.award_time?.slice(0, 7) }} · {{ award.award_level }} · {{ award.status === 'draft' ? '待审核' : '已通过' }}
+                </template>
               </div>
-              <el-select v-model="row.duplicate_decision" placeholder="请选择处理方式" :disabled="loading" @change="confirmDuplicate(row)">
+              <el-select :model-value="row.duplicate_decision === 'merge' ? row.merge_award_id : row.duplicate_decision" placeholder="请选择处理方式" :disabled="loading" @change="choice => confirmDuplicate(row, choice)">
+                <el-option v-for="award in row.possible_duplicates.filter(item => item.can_merge)" :key="award.id"
+                  :label="`合并并更新申报 #${award.id}`" :value="award.id" />
                 <el-option label="保留已有记录" value="keep" />
-                <el-option label="新增获奖记录" value="new" />
+                <el-option label="新增独立获奖（不同事项）" value="new" />
               </el-select>
+              <div v-if="row.duplicate_decision === 'merge'">以本行项目、赛道及奖项为准，保留原证明和审核进度。</div>
             </template>
             <el-button v-else-if="row.error === '相似获奖记录已变化，请重新核对后提交'" link type="primary" :disabled="loading" @click="previewImport">重新校验</el-button>
           </template>
