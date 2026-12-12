@@ -56,6 +56,8 @@ docker compose up -d
 go run main.go
 ```
 
+首次启动或数据库结构版本升级时自动迁移，版本一致时跳过 AutoMigrate。旧库升级前先备份，手动复查和版本维护见[数据库迁移](docs/development/后端开发.md#数据库迁移)。
+
 **前端终端**
 
 ```bash

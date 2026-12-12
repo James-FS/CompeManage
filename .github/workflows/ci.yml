@@ -67,12 +67,13 @@ jobs:
         with:
           go-version-file: CompeManage_backend/go.mod
           cache-dependency-path: CompeManage_backend/go.sum
-      - name: Run cross-college and attachment permission tests
+      - name: Run startup, migration and permission tests
         env:
           COMPE_AWARD_MYSQL_TEST: '1'
           COMPE_AWARD_MYSQL_DSN: root:compemanage_test_only@tcp(127.0.0.1:${{ job.services.mysql.ports['3306'] }})/
         run: |
           cp config/config-dev.example.yaml config/config-dev.yaml
+          go test -v ./database -run '^(TestSchema.*MySQL|TestInitDataMySQL_.*|TestCollegeAdvisorDefaultsUpgradesOnceMySQL)$' -count=1
           go test -v ./controllers -run '^(TestProjectSourceManagementMySQL|TestAttachmentPermissionBoundariesMySQL)$' -count=1
 
   backend-image:
