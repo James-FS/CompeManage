@@ -58,15 +58,10 @@ func TestGetUserList_WorksWithoutRedis(t *testing.T) {
 func TestGetStatisticsDashboard_WorksWithoutRedis(t *testing.T) {
 	withoutRedis(t)
 	mock := setupUnorderedDBMock(t)
-	defer mock.ExpectationsWereMet()
-
-	// 复用统计看板的计数链
+	mock.MatchExpectationsInOrder(true)
 	dashboardCountOK(mock, 0)
-	mock.ExpectQuery("(?s)SELECT .*").
-		WillReturnRows(sqlmock.NewRows([]string{"name", "value"}))
-	for i := 0; i < 20; i++ {
-		mock.ExpectQuery("(?s)SELECT .*").
-			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	for range 5 {
+		mock.ExpectQuery("SELECT .*").WillReturnRows(sqlmock.NewRows([]string{"name", "value"}))
 	}
 
 	_, w, c := buildGET("/api/statistics/dashboard")
@@ -74,7 +69,7 @@ func TestGetStatisticsDashboard_WorksWithoutRedis(t *testing.T) {
 	c.Set("role_code", "school_admin")
 	GetStatisticsDashboard(c)
 
-	// 关键断言：不 panic；查询链宽松匹配，只要返回 2xx/5xx 均视为回归通过
-	assert.True(t, w.Code == http.StatusOK || w.Code == http.StatusInternalServerError,
-		"应正常返回而非 panic，实际 %d", w.Code)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.NotContains(t, w.Body.String(), "partial")
+	assert.NoError(t, mock.ExpectationsWereMet())
 }

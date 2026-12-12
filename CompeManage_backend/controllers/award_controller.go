@@ -1479,23 +1479,21 @@ func BatchPassAwardAudit(c *gin.Context) {
 	}
 
 	var awards []models.Award
-	if err := tx.Where("id IN ?", req.IDs).Find(&awards).Error; err == nil {
-		compIDSet := make(map[uint]bool)
-		for _, a := range awards {
-			compIDSet[a.CompID] = true
-			if a.RegID != 0 {
-				if err := tx.Model(&models.Register{}).Where("id = ?", a.RegID).Updates(map[string]interface{}{
-					"status":        4,
-					"reject_reason": "",
-				}).Error; err != nil {
-					tx.Rollback()
-					utils.InternalServerError(c, "更新报名状态失败", err)
-					return
-				}
+	if err := tx.Where("id IN ?", req.IDs).Find(&awards).Error; err != nil {
+		tx.Rollback()
+		utils.InternalServerError(c, "查询关联报名失败", err)
+		return
+	}
+	for _, a := range awards {
+		if a.RegID != 0 {
+			if err := tx.Model(&models.Register{}).Where("id = ?", a.RegID).Updates(map[string]interface{}{
+				"status":        4,
+				"reject_reason": "",
+			}).Error; err != nil {
+				tx.Rollback()
+				utils.InternalServerError(c, "更新报名状态失败", err)
+				return
 			}
-		}
-		if len(compIDSet) > 0 {
-			invalidateDashboard(c.Request.Context())
 		}
 	}
 
@@ -1503,7 +1501,7 @@ func BatchPassAwardAudit(c *gin.Context) {
 		utils.InternalServerError(c, "事务提交失败", err)
 		return
 	}
-
+	invalidateDashboard(c.Request.Context())
 	utils.SuccessWithMessage(c, "批量通过成功", nil)
 }
 
@@ -1559,23 +1557,21 @@ func BatchRejectAwardAudit(c *gin.Context) {
 	}
 
 	var awards []models.Award
-	if err := tx.Where("id IN ?", req.IDs).Find(&awards).Error; err == nil {
-		compIDSet := make(map[uint]bool)
-		for _, a := range awards {
-			compIDSet[a.CompID] = true
-			if a.RegID != 0 {
-				if err := tx.Model(&models.Register{}).Where("id = ?", a.RegID).Updates(map[string]interface{}{
-					"status":        5,
-					"reject_reason": req.Reason,
-				}).Error; err != nil {
-					tx.Rollback()
-					utils.InternalServerError(c, "更新报名状态失败", err)
-					return
-				}
+	if err := tx.Where("id IN ?", req.IDs).Find(&awards).Error; err != nil {
+		tx.Rollback()
+		utils.InternalServerError(c, "查询关联报名失败", err)
+		return
+	}
+	for _, a := range awards {
+		if a.RegID != 0 {
+			if err := tx.Model(&models.Register{}).Where("id = ?", a.RegID).Updates(map[string]interface{}{
+				"status":        5,
+				"reject_reason": req.Reason,
+			}).Error; err != nil {
+				tx.Rollback()
+				utils.InternalServerError(c, "更新报名状态失败", err)
+				return
 			}
-		}
-		if len(compIDSet) > 0 {
-			invalidateDashboard(c.Request.Context())
 		}
 	}
 
@@ -1583,7 +1579,7 @@ func BatchRejectAwardAudit(c *gin.Context) {
 		utils.InternalServerError(c, "事务提交失败", err)
 		return
 	}
-
+	invalidateDashboard(c.Request.Context())
 	utils.SuccessWithMessage(c, "批量驳回成功", nil)
 }
 

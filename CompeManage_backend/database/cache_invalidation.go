@@ -2,9 +2,31 @@ package database
 
 import (
 	"CompeManage_backend/models"
+	"context"
 
 	"gorm.io/gorm"
 )
+
+type cacheEventsKey struct{}
+
+// WithCacheEvents 记录本次写入生成的事件 ID，供提交后的同步发布与后台任务竞争同一批事件。
+func WithCacheEvents(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cacheEventsKey{}, make(map[string][]uint64))
+}
+
+// TakeCacheEvents 只取指定范围的事件。未通过 ORM 产生事件的范围仍需直接刷新。
+func TakeCacheEvents(ctx context.Context, namespaces []string) (ids []uint64, direct []string) {
+	events, _ := ctx.Value(cacheEventsKey{}).(map[string][]uint64)
+	for _, ns := range namespaces {
+		if len(events[ns]) == 0 {
+			direct = append(direct, ns)
+			continue
+		}
+		ids = append(ids, events[ns]...)
+		delete(events, ns)
+	}
+	return
+}
 
 var cacheNamespacesByTable = map[string][]string{
 	"comp_directories":  {models.CompetitionListCache, models.DashboardCache},
@@ -43,5 +65,11 @@ func enqueueCacheInvalidations(tx *gorm.DB) {
 	}
 	if err := tx.Session(&gorm.Session{NewDB: true, SkipHooks: true}).Create(&events).Error; err != nil {
 		tx.AddError(err)
+		return
+	}
+	if tracked, ok := tx.Statement.Context.Value(cacheEventsKey{}).(map[string][]uint64); ok {
+		for _, event := range events {
+			tracked[event.Namespace] = append(tracked[event.Namespace], event.ID)
+		}
 	}
 }

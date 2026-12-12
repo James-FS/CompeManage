@@ -35,16 +35,28 @@ func StartCacheInvalidationWorker(db *gorm.DB, interval time.Duration) func() {
 }
 
 func publishPendingCacheInvalidations(ctx context.Context, db *gorm.DB) error {
+	return publishCacheEvents(ctx, db, nil, nil)
+}
+
+func publishCacheEvents(ctx context.Context, db *gorm.DB, eventIDs []uint64, direct []string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var events []models.CacheInvalidationEvent
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Order("id").Limit(256).Find(&events).Error; err != nil {
+		lock := clause.Locking{Strength: "UPDATE"}
+		query := tx.Order("id")
+		if len(eventIDs) > 0 {
+			// 同步路径等待已领取这些事件的后台事务提交，避免重复发布。
+			query = query.Where("id IN ?", eventIDs)
+		} else {
+			lock.Options = "SKIP LOCKED"
+			query = query.Limit(256)
+		}
+		if err := query.Clauses(lock).Find(&events).Error; err != nil {
 			return err
 		}
 		if len(events) == 0 {
-			return nil
+			return rotateCacheVersions(ctx, direct)
 		}
 		ids := make([]uint64, 0, len(events))
 		namespaces := make(map[string]bool)
@@ -52,7 +64,7 @@ func publishPendingCacheInvalidations(ctx context.Context, db *gorm.DB) error {
 			ids = append(ids, event.ID)
 			namespaces[event.Namespace] = true
 		}
-		keys := make([]string, 0, len(namespaces))
+		keys := direct
 		for namespace := range namespaces {
 			keys = append(keys, namespace)
 		}

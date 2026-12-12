@@ -1,16 +1,104 @@
 package controllers
 
 import (
+	"encoding/json"
 	"net/http"
+	"sync"
 	"testing"
+	"time"
 
 	"CompeManage_backend/database"
+	"CompeManage_backend/middleware"
+	"CompeManage_backend/models"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
+
+func TestCacheInvalidationAfterCommitMySQL(t *testing.T) {
+	db := newAwardMySQLTestDB(t)
+	require.NoError(t, db.AutoMigrate(&models.Notice{}, &models.CacheInvalidationEvent{}))
+	require.NoError(t, database.InstallCacheInvalidationOutbox(db))
+	ensureRedisForUserList(t)
+	ctx := database.WithCacheEvents(t.Context())
+	other := database.WithCacheEvents(t.Context())
+	key := middleware.VersionedCacheKey(ctx, middleware.NoticeListCache, "latest")
+	require.NoError(t, db.WithContext(ctx).Create(&models.Notice{Title: "first"}).Error)
+	require.NoError(t, db.WithContext(other).Create(&models.Notice{Title: "second"}).Error)
+	middleware.InvalidateCaches(ctx, middleware.NoticeListCache)
+	next := middleware.VersionedCacheKey(ctx, middleware.NoticeListCache, "latest")
+	require.NotEqual(t, key, next)
+	var events []models.CacheInvalidationEvent
+	require.NoError(t, db.Find(&events).Error)
+	require.Len(t, events, 1)
+	// 模拟后台任务先领取并发布第二条事件，随后同步路径不应再刷新。
+	require.NoError(t, db.Delete(&events).Error)
+	middleware.InvalidateCaches(other, middleware.NoticeListCache)
+	require.Equal(t, next, middleware.VersionedCacheKey(ctx, middleware.NoticeListCache, "latest"))
+}
+
+func TestDashboardCompetitionConcurrentCacheMiss(t *testing.T) {
+	ensureRedisForUserList(t)
+	previous := database.DB
+	t.Cleanup(func() { database.DB = previous })
+	mock := setupUserManageDBMock(t)
+	mock.ExpectQuery("SELECT count").WillDelayFor(100 * time.Millisecond).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	var wg sync.WaitGroup
+	for range 8 {
+		_, w, c := buildGET("/api/statistics/dashboard/competitions")
+		c.Set("user_id", uint(5))
+		c.Set("role_code", "school_admin")
+		wg.Go(func() {
+			GetDashboardCompetitionStats(c)
+			assert.Equal(t, http.StatusOK, w.Code)
+			assert.Contains(t, w.Body.String(), `"total":0`)
+		})
+	}
+	wg.Wait()
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestDashboardCompetitionCache(t *testing.T) {
+	ensureRedisForUserList(t)
+	previous := database.DB
+	t.Cleanup(func() { database.DB = previous })
+	mock := setupUserManageDBMock(t)
+	request := func(query, name string) {
+		t.Helper()
+		_, w, c := buildGET("/api/statistics/dashboard/competitions?" + query)
+		c.Set("user_id", uint(5))
+		c.Set("role_code", "school_admin")
+		GetDashboardCompetitionStats(c)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var response struct {
+			Data competitionStatsPage `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		require.Equal(t, int64(22), response.Data.Total)
+		require.Len(t, response.Data.List, 1)
+		require.Equal(t, name, response.Data.List[0].CompName)
+	}
+	expectQuery := func(name string) {
+		mock.ExpectQuery("SELECT count").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(22))
+		mock.ExpectQuery("SELECT .*").WillReturnRows(sqlmock.NewRows([]string{"id", "comp_name"}).AddRow(1, name))
+	}
+	for _, query := range []string{
+		"page=1", "page_size=1", "page=2&page_size=1", "ranking=true",
+		"college=A", "name=A", "level=A", "sort=reg_count", "sort=reg_count&order=ascending",
+	} {
+		expectQuery(query)
+		request(query, query)
+		request(query, query)
+	}
+	middleware.InvalidateCaches(t.Context(), middleware.DashboardCache)
+	expectQuery("updated")
+	request("page=1", "updated")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
 
 func setupStatsDBMock(t *testing.T) sqlmock.Sqlmock {
 	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherRegexp))

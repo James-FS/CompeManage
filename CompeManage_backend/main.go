@@ -76,8 +76,8 @@ func main() {
 	routes.SetupRoutes(r)
 	logger.Info("HTTP 路由注册完成", "数量", len(r.Routes()), "耗时", time.Since(stage).String())
 	stage = time.Now()
-	defer utils.StartCompStatusScheduler(5*time.Minute, func() {
-		middleware.InvalidateCaches(context.Background(), middleware.CompetitionListCache, middleware.DashboardCache)
+	defer utils.StartCompStatusScheduler(5*time.Minute, func(ctx context.Context) {
+		middleware.InvalidateCaches(ctx, middleware.CompetitionListCache, middleware.DashboardCache)
 	})()
 	datasource.StartScheduler(6 * time.Hour)      // 每6小时全量同步本科生数据
 	datasource.StartStaffScheduler(6 * time.Hour) // 每6小时全量同步教职工数据
