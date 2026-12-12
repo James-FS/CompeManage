@@ -25,7 +25,7 @@
 
 ## Git 操作
 
-- 默认分支 `main`。空闲时停在 `develop`。开始修改前在原目录从最新 `origin/develop` 切出 `develop-<模块名>`，同一任务沿用已有分支。
+- 默认分支 `main`。空闲时停在 `develop`。每次开始新的开发任务前，即使刚回切过，也要按[新任务同步流程](docs/development/Git与GitHub协作.md#本地分支与拉取)检查工作区、刷新远端并快进本地 `develop`，再在原目录从最新 `origin/develop` 切出 `develop-<模块名>`。继续同一任务沿用已有分支。
 - 仅要求拉取时先检查状态并执行 `git fetch origin --prune`，无进行中任务且工作区干净时快进 `develop`。有改动或分叉时保留现场并说明差异。
 - 用户要求上传或推送时按指定范围执行。未指定时包括工作区全部可提交改动和对应分支未推送提交。只提交本次改动时仅暂存本次内容。按目的逐批核对、提交、推送，按当次指令合并。详见 [Git 与 GitHub 协作](docs/development/Git与GitHub协作.md)。
 - 本轮推送完成后确认远端包含当前提交且工作区干净，主动[回切 develop](docs/development/Git与GitHub协作.md#推送后回切-develop)。用户要求留在当前分支时遵从。删除分支前另查[清理条件](docs/development/Git与GitHub协作.md#模块分支清理)。
