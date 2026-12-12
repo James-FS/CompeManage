@@ -31,6 +31,7 @@ var cacheStats = expvar.NewMap("redis_cache")
 var pendingInvalidations sync.Map
 
 func InitRedis() {
+	start := time.Now()
 	host := config.GetString("redis.host")
 	if host == "" {
 		host = "localhost"
@@ -59,10 +60,10 @@ func InitRedis() {
 	ctx, cancel := context.WithTimeout(context.Background(), cacheTimeout)
 	defer cancel()
 	if err := RedisClient.Ping(ctx).Err(); err != nil {
-		logger.Error("Redis暂不可用，使用数据库处理缓存查询", "error", err)
+		logger.Error("Redis暂不可用，使用数据库处理缓存查询", "error", err, "耗时", time.Since(start).String())
 		return
 	}
-	logger.Info("Redis启动成功", "host", host, "port", port)
+	logger.Info("Redis 连接成功", "耗时", time.Since(start).String())
 }
 
 func GetRedisClient() *redis.Client { return RedisClient }

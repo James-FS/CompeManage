@@ -11,6 +11,13 @@ import (
 // PrepareAwardTracks runs after AutoMigrate. It preserves historic award and
 // member rows while retiring the superseded competition/project uniqueness rule.
 func PrepareAwardTracks(db *gorm.DB) error {
+	if err := dropLegacyAwardIndex(db); err != nil {
+		return err
+	}
+	return backfillAwardTrackFlags(db)
+}
+
+func dropLegacyAwardIndex(db *gorm.DB) error {
 	const legacyIndex = "idx_award_project"
 	indexes, err := db.Migrator().GetIndexes(&models.Award{})
 	if err != nil {
@@ -35,6 +42,10 @@ func PrepareAwardTracks(db *gorm.DB) error {
 		break
 	}
 
+	return nil
+}
+
+func backfillAwardTrackFlags(db *gorm.DB) error {
 	return db.Exec(`UPDATE comp_directories cd SET cd.award_tracks_enabled = TRUE
 		WHERE cd.award_tracks_enabled = FALSE AND cd.delete_time IS NULL
 		AND EXISTS (SELECT 1 FROM awards a WHERE a.comp_id = cd.id AND a.delete_time IS NULL AND TRIM(a.track) <> '')`).Error

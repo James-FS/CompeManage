@@ -13,7 +13,8 @@ import (
 	"gorm.io/gorm"
 )
 
-func prepareUserListIndexes(db *gorm.DB) {
+// PrepareUserListIndexes 在基础数据事务提交后运行，避免 DDL 与初始化写入争用元数据锁。
+func PrepareUserListIndexes(db *gorm.DB) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := ensureUserListIndexes(db.WithContext(ctx)); err != nil {
