@@ -143,7 +143,7 @@ func TestUnassignedCompetitionAwardAuditMySQL(t *testing.T) {
 	w = submit(teamBody)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	legacy := models.Award{CompID: comp.ID, ProjectName: "历史项目", Source: "supplement", Status: "draft", AdvisorInfo: "[]"}
+	legacy := models.Award{CompID: comp.ID, ProjectName: "历史项目", AwardCategory: "省级", Source: "supplement", Status: "draft", AdvisorInfo: "[]"}
 	require.NoError(t, db.Create(&legacy).Error)
 	audit("GET", 1, legacy.ID, nil, GetAwardAuditDetail, http.StatusForbidden)
 	audit("GET", 2, legacy.ID, nil, GetAwardAuditDetail, http.StatusForbidden)
@@ -156,4 +156,55 @@ func TestUnassignedCompetitionAwardAuditMySQL(t *testing.T) {
 	audit("GET", 2, team.ID, nil, GetAwardAuditDetail, http.StatusOK)
 	w = invoke("PUT", "/", "competition_manager", auditor.ID, nil, team.ID, nil, PassAwardAudit)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// The competition owner can export assigned submissions, including the legacy project.
+	checkExport := func(index int, compID uint, projects, students []string) {
+		t.Helper()
+		scope := &UserAccessScope{RoleCode: "college_admin", UserID: auditor.ID, ManagedCollegeID: &colleges[index].ID}
+		rows, err := buildAwardProjectRows(t.Context(), scope, "2026", compID)
+		require.NoError(t, err)
+		var names []string
+		for _, row := range rows[2026] {
+			require.Equal(t, colleges[index].Name, row[1])
+			names = append(names, row[3].(string))
+			if row[3] == team.ProjectName {
+				require.Contains(t, row[6], captain.Realname)
+				require.Contains(t, row[6], applicant.Realname)
+			}
+		}
+		require.ElementsMatch(t, projects, names)
+		rows, err = buildAwardStudentRows(t.Context(), scope, "2026", compID)
+		require.NoError(t, err)
+		names = nil
+		for _, row := range rows[2026] {
+			require.Equal(t, colleges[index].Name, row[1])
+			names = append(names, row[3].(string))
+			if row[3] == applicant.Realname {
+				require.Equal(t, applicant.College, row[4])
+			}
+		}
+		require.ElementsMatch(t, students, names)
+		w := invoke("GET", "/?export_only=1&year=2026", "college_admin", auditor.ID, scope.ManagedCollegeID, 0, nil, GetAwardCompList)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		if len(projects) == 0 {
+			require.NotContains(t, w.Body.String(), comp.CompName)
+		} else {
+			require.Contains(t, w.Body.String(), comp.CompName)
+		}
+	}
+	teamStudents := []string{captain.Realname, applicant.Realname}
+	checkExport(1, comp.ID, nil, nil)
+	checkExport(2, comp.ID, []string{team.ProjectName, legacy.ProjectName}, teamStudents)
+	require.NoError(t, db.Model(&comp).UpdateColumn("manager_id", nil).Error)
+	require.NoError(t, db.Model(&individual).UpdateColumn("status", "approved").Error)
+	checkExport(2, 0, nil, nil)
+	checkExport(1, 0, []string{team.ProjectName}, teamStudents)
+	require.NoError(t, db.Model(&comp).UpdateColumn("college_id", nil).Error)
+	checkExport(1, comp.ID, []string{team.ProjectName}, teamStudents)
+	checkExport(0, comp.ID, []string{individual.ProjectName}, []string{applicant.Realname})
+
+	imported := models.Award{CompID: comp.ID, ProjectName: "导入项目", AwardCategory: "省级", Source: "import", Status: "approved", AdvisorInfo: "[]"}
+	require.NoError(t, db.Create(&imported).Error)
+	require.NoError(t, db.Model(&comp).Updates(map[string]any{"manager_id": auditor.ID, "college_id": colleges[2].ID}).Error)
+	checkExport(1, comp.ID, []string{imported.ProjectName}, nil)
 }
