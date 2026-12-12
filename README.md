@@ -134,3 +134,4 @@ GitHub Actions 运行 Go 竞态测试、独立 MySQL 权限回归、前端单元
 - [测试与验收](docs/测试与验收.md)
 - [后端开发](docs/后端开发.md)
 - [前端开发](docs/前端开发.md)
+- [项目 Skills 使用说明](docs/Skills%20使用说明.md)
