@@ -10,7 +10,7 @@ CompeManage 面向高校的学生、教师、评审专家和竞赛管理人员�
 | --- | --- |
 | 后端 | Go 1.26.11+、Gin、GORM，默认端口 `8080` |
 | 前端 | Vue 3、Vite 7、Element Plus、Pinia，默认端口 `5219`。建议使用 Node.js `24.15.0` 或更新的 `24.x`，以满足当前锁文件中的依赖要求 |
-| 数据库与缓存 | 开发 Docker Compose 提供 MySQL 8.0 和 Redis，默认端口分别为 `3306`、`6379` |
+| 数据库与缓存 | 开发 Docker Compose 提供 MySQL 8.0 和 Redis，宿主机默认端口分别为 `3306`、`16379` |
 | Windows 启动脚本 | PowerShell 7（`pwsh`）和 Docker Desktop |
 
 ### 1. 准备配置和前端依赖
@@ -44,7 +44,9 @@ pwsh -File ./start-dev.ps1
 
 脚本会启动 MySQL 和 Redis，等待端口可连接，再分别打开前端和后端终端。停止应用时，在两个终端各按一次 `Ctrl+C`。需要停止数据库和缓存时，在后端目录运行 `docker compose stop`。
 
-开发 Compose 使用独立的 `compemanage-mono-dev` 项目名。MySQL 数据写入新目录下的 `CompeManage_backend/mysql_data/`，Redis 使用该项目自己的数据卷。若旧版服务仍占用默认端口，请在启动前释放对应端口。
+开发 Compose 使用独立的 `compemanage-mono-dev` 项目名。MySQL 数据写入新目录下的 `CompeManage_backend/mysql_data/`，Redis 使用该项目自己的数据卷。
+
+已有开发环境请将后端 `.env` 中的 `REDIS_HOST` 设为 `127.0.0.1`、`REDIS_PORT` 设为 `16379`，避免连到 WSL 或旧项目的 Redis。开发 Compose 与本机后端共用这个端口变量，容器内仍用 `6379`。只更新 Redis 时，在后端目录运行 `docker compose up -d redis`，用 `docker compose port redis 6379` 核对映射，再重启后端。
 
 也可以从项目根目录分别打开两个终端，手动启动。使用本机或已有的 MySQL 和 Redis 时，填写对应连接配置即可跳过 `docker compose up -d`。
 
