@@ -37,10 +37,11 @@ func GetNoticeList(c *gin.Context) {
 	cacheKeyRaw := fmt.Sprintf("%s|%s|%s|%s|%s|%d|%d",
 		compIDStr, isLatestStr, statusStr, startTime, endTime, page, pageSize)
 	ctx := c.Request.Context()
-	cacheKey, cacheData := middleware.ReadVersionedCache(ctx, middleware.NoticeListCache, fmt.Sprintf("%x", md5.Sum([]byte(cacheKeyRaw))))
-	if cacheData != "" {
+	cache := middleware.BeginCacheRead(ctx, middleware.NoticeListCache, fmt.Sprintf("%x", md5.Sum([]byte(cacheKeyRaw))))
+	defer cache.Finish()
+	if cache.Value != "" {
 		var resp gin.H
-		if json.Unmarshal([]byte(cacheData), &resp) == nil {
+		if json.Unmarshal([]byte(cache.Value), &resp) == nil {
 			utils.Success(c, resp)
 			return
 		}
@@ -92,7 +93,7 @@ func GetNoticeList(c *gin.Context) {
 	}
 
 	respData := gin.H{"list": noticeList, "total": total, "page": page}
-	middleware.CacheJSON(ctx, cacheKey, respData, 5*time.Minute)
+	cache.Store(ctx, respData, 5*time.Minute)
 
 	utils.Success(c, respData)
 }

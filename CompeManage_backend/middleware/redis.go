@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"CompeManage_backend/config"
+	"CompeManage_backend/database"
 	"CompeManage_backend/logger"
 	"CompeManage_backend/models"
 	"context"
@@ -109,26 +110,89 @@ func CacheSet(ctx context.Context, key string, value any, ttl time.Duration) {
 }
 
 // CacheJSON refills data on a miss. Redis failures use the database response directly.
-func CacheJSON(ctx context.Context, key string, value any, ttl time.Duration) {
+func CacheJSON(ctx context.Context, key string, value any, ttl time.Duration) []byte {
 	if key == "" {
-		return
+		return nil
 	}
 	payload, err := json.Marshal(value)
 	if err != nil {
 		cacheStats.Add("encode_error", 1)
-		return
+		return nil
 	}
 	CacheSet(ctx, key, payload, ttl)
+	return payload
 }
 
 func ReadVersionedCache(ctx context.Context, namespace, suffix string) (key, value string) {
-	key = VersionedCacheKey(ctx, namespace, suffix)
+	return readCacheEntry(ctx, VersionedCacheKey(ctx, namespace, suffix))
+}
+
+func readCacheEntry(ctx context.Context, key string) (string, string) {
 	value, err := CacheGet(ctx, key)
 	if err != nil && !errors.Is(err, redis.Nil) {
 		cacheStats.Add("fallback", 1)
 		return "", ""
 	}
 	return key, value
+}
+
+var cacheReads sync.Map
+
+type cacheFlight struct {
+	done   chan struct{}
+	result CacheRead
+}
+
+type CacheRead struct {
+	Key    string
+	Value  string
+	flight *cacheFlight
+}
+
+// BeginCacheRead 合并同一版本的并发回源。调用者 defer Finish() 以释放失败路径的等待者。
+func BeginCacheRead(ctx context.Context, namespace, suffix string) CacheRead {
+	key := VersionedCacheKey(ctx, namespace, suffix)
+	if key == "" {
+		cacheStats.Add("fallback", 1)
+		return CacheRead{}
+	}
+	flight := &cacheFlight{done: make(chan struct{})}
+	if existing, loaded := cacheReads.LoadOrStore(key, flight); loaded {
+		active := existing.(*cacheFlight)
+		select {
+		case <-ctx.Done():
+			return CacheRead{}
+		case <-active.done:
+			return active.result
+		}
+	}
+	entry, data := readCacheEntry(ctx, key)
+	if entry == "" || data != "" {
+		flight.complete(key, CacheRead{Key: entry, Value: data})
+		return flight.result
+	}
+	return CacheRead{Key: key, flight: flight}
+}
+
+// Store 只共享序列化结果，在为当前用户计算权限和发送响应之前唤醒等待者。
+func (r *CacheRead) Store(ctx context.Context, value any, ttl time.Duration) {
+	r.Value = string(CacheJSON(ctx, r.Key, value, ttl))
+	r.Finish()
+}
+
+func (r *CacheRead) Finish() {
+	if r.flight == nil {
+		return
+	}
+	flight := r.flight
+	r.flight = nil
+	flight.complete(r.Key, *r)
+}
+
+func (f *cacheFlight) complete(key string, result CacheRead) {
+	f.result = result
+	cacheReads.Delete(key)
+	close(f.done)
 }
 
 // VersionedCacheKey snapshots the generation before the database read. A late refill
@@ -169,7 +233,15 @@ func InvalidateCaches(ctx context.Context, namespaces ...string) {
 	if RedisClient == nil || len(namespaces) == 0 {
 		return
 	}
-	if err := rotateCacheVersions(context.WithoutCancel(ctx), namespaces); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	ids, direct := database.TakeCacheEvents(ctx, namespaces)
+	var err error
+	if len(ids) == 0 {
+		err = rotateCacheVersions(ctx, direct)
+	} else {
+		err = publishCacheEvents(ctx, database.DB, ids, direct)
+	}
+	if err != nil {
 		cacheStats.Add("invalidation_error", 1)
 		for _, namespace := range namespaces {
 			pendingInvalidations.Store(namespace, rand.Text())
@@ -179,6 +251,9 @@ func InvalidateCaches(ctx context.Context, namespaces ...string) {
 }
 
 func rotateCacheVersions(ctx context.Context, namespaces []string) error {
+	if len(namespaces) == 0 {
+		return nil
+	}
 	if RedisClient == nil {
 		return errCacheUnavailable
 	}

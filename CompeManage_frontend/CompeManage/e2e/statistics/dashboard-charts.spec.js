@@ -95,8 +95,8 @@ test('聚合口径：summary/分布/趋势/漏斗渲染与卡片数值', async (
   await expect(statValue(page, '待审核项')).toHaveText('3')
   await expect(statValue(page, '已通过团队奖项')).toHaveText('8')
   await expect(statValue(page, '报名通过率')).toHaveText('72.5%')
-  // 图表已渲染（canvas 存在）
-  await expect(page.locator('.stat-cards + div canvas, canvas').first()).toBeVisible()
+  // 分布、学院、趋势和排名四张图都完成初始化。
+  await expect(page.locator('.chart-row canvas')).toHaveCount(4)
   // 聚合口径的明细表
   await expect(page.getByText('数学建模竞赛')).toBeVisible()
   await expect(page.getByText('赛事申报待审核')).toBeVisible()
@@ -132,7 +132,11 @@ test('明细统计筛选：名称、级别和学院', async ({ page }) => {
   // 学院筛选（与级别组合）
   await page.locator('.el-select').filter({ hasText: '按所属单位筛选' }).click()
   await page.getByRole('option', { name: '计算机学院' }).click()
-  await page.getByRole('button', { name: '重置' }).click()
+  await expect(table.first()).toContainText('程序设计大赛')
+  for (const select of await page.locator('.detail-filter-bar .el-select').all()) {
+    await select.hover()
+    await select.locator('.el-select__clear').click()
+  }
   await expect(table).toHaveCount(3)
 })
 

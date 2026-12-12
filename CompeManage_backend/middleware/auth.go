@@ -75,6 +75,8 @@ func AuthRequired() gin.HandlerFunc {
 		c.Set("role_id", accessRows[0].RoleID)
 		c.Set("permission_version", accessRows[0].PermissionVersion)
 		c.Set("managed_college_id", accessRows[0].ManagedCollegeID)
+		// 查询报名状态时也可能写入免审核的自动通过结果。
+		c.Request = c.Request.WithContext(database.WithCacheEvents(c.Request.Context()))
 		c.Next()
 	}
 }

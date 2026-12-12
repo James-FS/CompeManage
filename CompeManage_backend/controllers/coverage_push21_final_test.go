@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"CompeManage_backend/database"
 	"CompeManage_backend/middleware"
 	"crypto/md5"
 	"encoding/json"
@@ -203,23 +204,48 @@ func TestBatchDeleteCompetition_Success(t *testing.T) {
 
 // ===================== GetCompetitionList 缓存与筛选 =====================
 
-// 非管理角色走缓存：命中后直接返回
+// 公共目录共享赛事数据，命中后按当前用户重新计算操作权限。
 func TestGetCompetitionList_CacheHit(t *testing.T) {
 	rdb := ensureRedisForUserList(t)
 
 	req := CompListReq{Page: 1, PageSize: 10}
 	reqBytes, _ := json.Marshal(req)
-	identity := fmt.Sprintf("%v:%v:%v:%d", interface{}(uint(5)), interface{}("student"), interface{}(nil), uint(0))
-	cacheKey := middleware.VersionedCacheKey(t.Context(), middleware.CompetitionListCache, fmt.Sprintf("project_origin_v1:%s:%x", identity, md5.Sum(reqBytes)))
-	rdb.Set(t.Context(), cacheKey, `{"list":[],"total":0,"page":1,"size":10}`, 0)
+	cacheKey := middleware.VersionedCacheKey(t.Context(), middleware.CompetitionListCache, fmt.Sprintf("project_origin_v1:public:%x", md5.Sum(reqBytes)))
+	require.NoError(t, rdb.Set(t.Context(), cacheKey, `{"list":[{"id":1,"manager_id":5}],"total":1,"page":1,"size":10}`, 0).Err())
+	previous := database.DB
+	t.Cleanup(func() { database.DB = previous })
+	mock := setupUserManageDBMock(t)
+	for _, uid := range []uint{5, 6} {
+		_, w, c := buildGET("/api/comp/list?page=1&page_size=10")
+		c.Set("user_id", uid)
+		c.Set("role_code", "student")
+		c.Set("permission_codes", []string{})
+		GetCompetitionList(c)
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), fmt.Sprintf(`"is_manager":%t`, uid == 5))
+	}
+	require.NoError(t, mock.ExpectationsWereMet())
+}
 
-	_, w, c := buildGET("/api/comp/list?page=1&page_size=10")
-	c.Set("user_id", uint(5))
-	c.Set("role_code", "student")
-	c.Set("permission_codes", []string{})
-	GetCompetitionList(c)
-
-	assert.Equal(t, http.StatusOK, w.Code)
+func TestGetCompetitionListPersonalCacheIsolation(t *testing.T) {
+	ensureRedisForUserList(t)
+	previous := database.DB
+	t.Cleanup(func() { database.DB = previous })
+	mock := setupUserManageDBMock(t)
+	for _, uid := range []uint{5, 6} {
+		mock.ExpectQuery("SELECT count.*FROM .comp_directories.*JSON_CONTAINS").
+			WithArgs(uid, uid).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+		mock.ExpectQuery("SELECT .*FROM .comp_directories.*JSON_CONTAINS").
+			WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		for range 2 {
+			_, w, c := buildGET("/api/comp/list?page=1&page_size=10&is_my=true")
+			c.Set("user_id", uid)
+			c.Set("role_code", "student")
+			GetCompetitionList(c)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		}
+	}
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 // 管理角色不走缓存：全部筛选命中查询分支
@@ -321,15 +347,13 @@ func TestDashboardDoesNotCacheFailedMetrics(t *testing.T) {
 			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	}
 	count("comp_directories")
-	for range 3 {
-		count("registers")
-	}
-	mock.ExpectQuery("SELECT count.* FROM .comp_declarations.*declare_status").
+	mock.ExpectQuery("SELECT COUNT.* FROM .registers.").
+		WillReturnRows(sqlmock.NewRows([]string{"total", "pending", "passed"}).AddRow(1, 1, 0))
+	mock.ExpectQuery("SELECT COUNT.*declare_status.* FROM .comp_declarations.").
 		WillReturnError(errors.New("temporary database error"))
-	count("comp_declarations")
-	for range 3 {
-		count("awards")
-	}
+	count("awards")
+	mock.ExpectQuery("SELECT COUNT.* FROM .awards.").
+		WillReturnRows(sqlmock.NewRows([]string{"teams", "students"}).AddRow(1, 2))
 	count("summaries")
 
 	_, w, c := buildGET("/api/statistics/dashboard")

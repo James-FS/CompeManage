@@ -136,31 +136,36 @@ func GetCompetitionList(c *gin.Context) {
 		utils.BadRequest(c, "参数错误")
 		return
 	}
-	reqBytes, _ := json.Marshal(req)
 	ctx := c.Request.Context()
 	role := c.GetString("role_code")
-	var cacheKey, cacheData string
+	var cache middleware.CacheRead
 	if role != "school_admin" && role != "college_admin" && role != "competition_manager" {
-		suffix := fmt.Sprintf("project_origin_v1:%s:%x", competitionCacheIdentity(c), md5.Sum(reqBytes))
-		cacheKey, cacheData = middleware.ReadVersionedCache(ctx, middleware.CompetitionListCache, suffix)
+		identity := "public"
+		if req.IsMy {
+			identity = competitionCacheIdentity(c)
+		}
+		reqBytes, _ := json.Marshal(req)
+		suffix := fmt.Sprintf("project_origin_v1:%s:%x", identity, md5.Sum(reqBytes))
+		cache = middleware.BeginCacheRead(ctx, middleware.CompetitionListCache, suffix)
+		defer cache.Finish()
 	}
-	if cacheData != "" {
+	if cache.Value != "" {
 		var resp struct {
 			List  []models.CompDirectory `json:"list"`
 			Total int64                  `json:"total"`
 			Page  int                    `json:"page"`
 			Size  int                    `json:"size"`
 		}
-		if json.Unmarshal([]byte(cacheData), &resp) == nil {
+		if json.Unmarshal([]byte(cache.Value), &resp) == nil {
 			if !attachCompetitionCapabilities(c, resp.List) {
 				return
 			}
-			logger.Info("赛事列表缓存命中", "cache_key", cacheKey)
+			logger.Info("赛事列表缓存命中", "cache_key", cache.Key)
 			utils.Success(c, resp)
 			return
 		}
 	}
-	logger.Debug("赛事列表缓存未命中", "cache_key", cacheKey)
+	logger.Debug("赛事列表缓存未命中", "cache_key", cache.Key)
 	query, ok := competitionDirectoryQuery(c, req)
 	if !ok {
 		return
@@ -189,7 +194,7 @@ func GetCompetitionList(c *gin.Context) {
 		"page":  req.Page,
 		"size":  req.PageSize,
 	}
-	middleware.CacheJSON(ctx, cacheKey, responseData, 5*time.Minute)
+	cache.Store(ctx, responseData, 5*time.Minute)
 	if !attachCompetitionCapabilities(c, list) {
 		return
 	}

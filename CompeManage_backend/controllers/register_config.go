@@ -208,7 +208,7 @@ func SaveRegConfig(c *gin.Context) {
 		now := time.Now()
 		warnings := syncReviewTasks(c, req.CompID, req.ExpertIDs, scope.UserID, now, req.ForceCloseReview, "")
 		if len(warnings) > 0 {
-			invalidateDashboard(c.Request.Context())
+			invalidate()
 			utils.SuccessWithMessage(c, "报名设置保存成功，但有警告："+strings.Join(warnings, "；"), detail)
 			return
 		}

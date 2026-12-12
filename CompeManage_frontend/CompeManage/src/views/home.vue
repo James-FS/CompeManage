@@ -117,10 +117,10 @@ const goNoticeDetail = (item) => {
   })
 }
 
-const loadBannerCounts = async () => {
+const loadBannerCounts = async (competitions) => {
   const [regRes, allRes] = await Promise.all([
     api.getCompetitionList({ page: 1, page_size: 1, status: 'ongoing' }),
-    api.getCompetitionList({ page: 1, page_size: 100 })
+    competitions
   ])
 
   bannerCounts.regOpen = regRes?.data?.total || 0
@@ -153,10 +153,9 @@ const loadBannerCounts = async () => {
   }
 }
 
-const loadUpcomingEvents = async () => {
-  const res = await api.getCompetitionList({ page: 1, page_size: 100 })
+const loadUpcomingEvents = async (competitions) => {
+  const res = await competitions
   const list = res?.data?.list || []
-  const now = new Date().getTime()
   const events = list.map((item) => {
     const endTime = item?.detail?.reg_end_time || item?.detail?.submit_end_time || ''
     const daysLeft = calcDaysLeft(endTime)
@@ -204,10 +203,11 @@ const updateEventVisibleCount = async () => {
 }
 
 const initHomeData = async () => {
+  const competitions = api.getCompetitionList({ page: 1, page_size: 100 })
   await Promise.all([
     loadNotices(),
-    loadBannerCounts(),
-    loadUpcomingEvents()
+    loadBannerCounts(competitions),
+    loadUpcomingEvents(competitions)
   ])
 }
 

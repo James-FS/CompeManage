@@ -98,6 +98,11 @@ try {
         throw '无法获取 MySQL 容器映射到本机的端口。'
     }
     $mysqlPort = [int]$Matches[1]
+    $redisEndpoint = & $docker.Source compose port redis 6379
+    if ($LASTEXITCODE -ne 0 -or $redisEndpoint -notmatch ':(\d+)$') {
+        throw '无法获取 Redis 容器映射到本机的端口。'
+    }
+    $redisPort = [int]$Matches[1]
 } finally {
     Pop-Location
 }
@@ -106,7 +111,7 @@ Write-Host '等待 MySQL 和 Redis 就绪…' -ForegroundColor Cyan
 $deadline = (Get-Date).AddSeconds(90)
 do {
     $mysqlReady = Test-TcpPort -Port $mysqlPort
-    $redisReady = Test-TcpPort -Port 6379
+    $redisReady = Test-TcpPort -Port $redisPort
     if ($mysqlReady -and $redisReady) { break }
     Start-Sleep -Seconds 2
 } while ((Get-Date) -lt $deadline)

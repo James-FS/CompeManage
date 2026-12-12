@@ -106,7 +106,11 @@ func TestSoftDeletedCompetitionListsAndStatisticsMySQL(t *testing.T) {
 	require.EqualValues(t, 1, stats.Data.Summary["total_competitions"])
 	require.EqualValues(t, 1, stats.Data.Summary["total_registrations"])
 	require.EqualValues(t, 1, stats.Data.Summary["total_awards"])
+	require.EqualValues(t, 0, stats.Data.Summary["total_award_students"])
+	require.EqualValues(t, 100, stats.Data.Summary["registration_pass_rate"])
 	require.EqualValues(t, 0, stats.Data.Summary["summary_archive_rate"])
 	require.Len(t, stats.Data.Rows, 1)
 	require.EqualValues(t, 1, stats.Data.Rows[0]["reg_count"])
+	require.EqualValues(t, 1, stats.Data.Rows[0]["award_team_count"])
+	require.EqualValues(t, 0, stats.Data.Rows[0]["award_count"])
 }

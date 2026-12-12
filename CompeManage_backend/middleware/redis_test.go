@@ -24,6 +24,25 @@ func TestCacheGenerationIgnoresLateWrites(t *testing.T) {
 	require.ErrorIs(t, err, redis.Nil)
 }
 
+func TestCacheReadSeparatesGenerationsAndReleasesFailedFill(t *testing.T) {
+	usePermissionRedis(t)
+	ctx := t.Context()
+	old := BeginCacheRead(ctx, DashboardCache, "summary")
+	defer old.Finish()
+	InvalidateCaches(ctx, DashboardCache)
+	current := BeginCacheRead(ctx, DashboardCache, "summary")
+	require.NotEqual(t, old.Key, current.Key)
+	current.Finish() // 查询失败，未回填。
+	_, waiting := cacheReads.Load(current.Key)
+	require.False(t, waiting)
+	next := BeginCacheRead(ctx, DashboardCache, "summary")
+	defer next.Finish()
+	next.Store(ctx, "current", PermissionCacheTTL)
+	old.Store(ctx, "old", PermissionCacheTTL)
+	_, value := ReadVersionedCache(ctx, DashboardCache, "summary")
+	require.Equal(t, `"current"`, value)
+}
+
 func TestCacheGenerationDoesNotReuseAnEvictedVersion(t *testing.T) {
 	server := usePermissionRedis(t)
 	ctx := t.Context()
