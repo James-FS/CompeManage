@@ -133,6 +133,10 @@ func autoMigrate() {
 		SELECT DISTINCT year FROM comp_directories WHERE year > 0`).Error; err != nil {
 		log.Fatalf("年度目录兼容迁移失败: %v", err)
 	}
+	// 历史导入只有获奖确认，已有证明仍需单独审核。
+	if err := DB.Model(&models.Award{}).Where("source = 'import' AND proof_status = 'missing' AND (proof_url <> '' OR JSON_LENGTH(proof_urls) > 0)").UpdateColumn("proof_status", "pending").Error; err != nil {
+		log.Fatalf("获奖证明状态迁移失败: %v", err)
+	}
 	if err := BackfillAwardMembers(DB); err != nil {
 		log.Fatalf("获奖数据兼容迁移失败: %v", err)
 	}

@@ -19,9 +19,14 @@ type Award struct {
 	AwardLevel      string `gorm:"type:varchar(150);comment:获奖等级" json:"award_level"`
 	AwardName       string `gorm:"type:varchar(100);comment:具体奖项名" json:"award_name"`
 
-	Status    string   `gorm:"type:varchar(20);default:'draft';comment:申报状态(draft/待审核 approved/通过 rejected/驳回)" json:"status"`
-	ProofUrl  string   `gorm:"type:text;comment:获奖证明文件URL" json:"proof_url"`
-	ProofURLs []string `gorm:"type:json;serializer:json;comment:获奖证明材料列表" json:"proof_urls,omitempty"`
+	Status string `gorm:"type:varchar(20);default:'draft';comment:申报状态(draft/待审核 approved/通过 rejected/驳回)" json:"status"`
+	// 导入的获奖信息已确认，证明单独审核。学生申报的证明随申报审核。
+	ProofStatus       string     `gorm:"type:varchar(20);not null;default:'missing'" json:"proof_status"`
+	ProofRejectReason string     `gorm:"type:varchar(200)" json:"proof_reject_reason"`
+	ProofAuditorID    *uint      `json:"proof_auditor_id,omitempty"`
+	ProofAuditTime    *time.Time `json:"proof_audit_time,omitempty"`
+	ProofUrl          string     `gorm:"type:text;comment:获奖证明文件URL" json:"proof_url"`
+	ProofURLs         []string   `gorm:"type:json;serializer:json;comment:获奖证明材料列表" json:"proof_urls,omitempty"`
 
 	Source       string     `gorm:"type:varchar(20);default:'import';comment:奖项来源 import-系统导入 supplement-学生补录" json:"source"`
 	SubmittedBy  *uint      `gorm:"comment:最近一次补录提交账号ID" json:"-"`

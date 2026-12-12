@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,17 +43,20 @@ func (d *DateOnly) UnmarshalJSON(data []byte) error {
 }
 
 type AwardAuditListItem struct {
-	UpdatedAt   time.Time `json:"update_time"`
-	ID          uint      `json:"id"`
-	StudentName string    `json:"student_name"`
-	StudentID   string    `json:"student_id"`
-	CompName    string    `json:"comp_name"`
-	Track       string    `json:"track"`
-	AwardLevel  string    `json:"award_level"`
-	AwardDate   string    `json:"award_date"`
-	Phone       string    `json:"phone"`
-	SubmitTime  string    `json:"submit_time"`
-	Status      int       `json:"status"`
+	ProjectName       string    `json:"project_name"`
+	ProofURLs         []string  `json:"proof_urls,omitempty"`
+	ProofRejectReason string    `json:"proof_reject_reason,omitempty"`
+	UpdatedAt         time.Time `json:"update_time"`
+	ID                uint      `json:"id"`
+	StudentName       string    `json:"student_name"`
+	StudentID         string    `json:"student_id"`
+	CompName          string    `json:"comp_name"`
+	Track             string    `json:"track"`
+	AwardLevel        string    `json:"award_level"`
+	AwardDate         string    `json:"award_date"`
+	Phone             string    `json:"phone"`
+	SubmitTime        string    `json:"submit_time"`
+	Status            int       `json:"status"`
 }
 
 type AwardAuditDetailResp struct {
@@ -130,13 +132,13 @@ func GetAwardCompList(c *gin.Context) {
 		return
 	}
 
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("size", "10"))
 	if scope.IsCollegeAdmin() && c.Query("export_only") == "1" {
 		listAwardExportCompetitions(c, scope)
 		return
 	}
 
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("size", "10"))
 	offset := (page - 1) * pageSize
 
 	var comps []models.CompDirectory
@@ -583,7 +585,11 @@ func GetStudentMyAwardList(c *gin.Context) {
 			utils.BadRequest(c, "状态参数错误，仅支持draft/approved/rejected/withdrawn")
 			return
 		}
-		dbQuery = dbQuery.Where("awards.status = ?", status)
+		if status == "approved" {
+			dbQuery = dbQuery.Where("awards.status IN ?", awardExportFilterStatus())
+		} else {
+			dbQuery = dbQuery.Where("awards.status = ?", status)
+		}
 	}
 
 	dbQuery = dbQuery.Order("awards.create_time DESC")
@@ -603,12 +609,16 @@ func GetStudentMyAwardList(c *gin.Context) {
 
 	type studentAwardListItem struct {
 		*models.Award
+		CanEditProof        bool `json:"can_edit_proof"`
 		CanManageSubmission bool `json:"can_manage_submission,omitempty"`
 		CanResubmit         bool `json:"can_resubmit,omitempty"`
 	}
 	list := make([]studentAwardListItem, 0, len(myAwardList))
 	for i := range myAwardList {
 		a := &myAwardList[i]
+		if a.Status == awardExportLegacyStatus {
+			a.Status = awardExportApprovedStatus
+		}
 		if a.Source == "supplement" || a.ProjectName != "" {
 			a.Register.TeamName = a.ProjectName
 		}
@@ -627,7 +637,9 @@ func GetStudentMyAwardList(c *gin.Context) {
 		}
 		a.Register.Competition = a.Competition
 		canManage := c.GetString("role_code") == "student" && (a.Status == "draft" || a.Status == awardStatusWithdrawn) && isStudentAwardSubmitter(*a, studentID)
-		list = append(list, studentAwardListItem{Award: a, CanManageSubmission: canManage, CanResubmit: c.GetString("role_code") == "student" && canResubmitStudentAward(*a, studentID)})
+		canEditProof := c.GetString("role_code") == "student" && canEditStudentProof(*a, studentID)
+		a.ProofStatus = awardProofStatus(*a)
+		list = append(list, studentAwardListItem{Award: a, CanEditProof: canEditProof, CanManageSubmission: canManage, CanResubmit: c.GetString("role_code") == "student" && canResubmitStudentAward(*a, studentID)})
 	}
 	utils.Success(c, gin.H{
 		"list":  list,
@@ -891,22 +903,8 @@ func SubmitStudentAwardSupplement(c *gin.Context) {
 		utils.ErrorWithType(c, http.StatusBadRequest, "award_proof_unusable", err.Error())
 		return
 	}
-	// Lock attachments in a consistent order when different submissions reuse them.
-	for _, proofURL := range slices.Sorted(slices.Values(proofURLs)) {
-		if strings.HasPrefix(proofURL, "/static/") && slices.Contains(previousProofs, proofURL) {
-			continue
-		}
-		if err := validateStudentAwardProof(tx, leaderID, proofURL); err != nil {
-			switch {
-			case errors.Is(err, errInvalidAwardProofURL):
-				utils.ErrorWithType(c, http.StatusBadRequest, "award_proof_unusable", errInvalidAwardProofURL.Error())
-			case errors.Is(err, errAwardProofUseDenied):
-				utils.ErrorWithType(c, http.StatusBadRequest, "award_proof_unusable", "请使用本人上传或本人获奖项目已有的证明文件")
-			default:
-				utils.InternalServerError(c, "校验获奖证明文件失败", err)
-			}
-			return
-		}
+	if !checkStudentProofFiles(c, tx, leaderID, proofURLs, previousProofs) {
+		return
 	}
 	if req.AwardID == 0 && existingReg.ID == 0 {
 		now := time.Now()
@@ -1067,12 +1065,18 @@ func GetAwardAuditList(c *gin.Context) {
 
 	db := awardAuditQuery(database.DB.WithContext(c.Request.Context()))
 
-	if source != "all" {
+	if source == "proof" {
+		db = db.Where("awards.source = 'import' AND awards.status IN ? AND awards.proof_status IN ?", awardExportFilterStatus(), []string{"pending", "approved", "rejected"})
+	} else if source != "all" {
 		db = db.Where("awards.source = ?", source)
 	}
 	if statusStr != "" {
 		statusInt, _ := strconv.Atoi(statusStr)
-		db = db.Where("awards.status = ?", mapAwardStatusFromInt(statusInt))
+		if source == "proof" {
+			db = db.Where("awards.proof_status = ?", map[int]string{0: "pending", 1: "approved", 2: "rejected"}[statusInt])
+		} else {
+			db = db.Where("awards.status = ?", mapAwardStatusFromInt(statusInt))
+		}
 	}
 	if awardLevel != "" {
 		db = db.Where("awards.award_level = ?", awardLevel)
@@ -1134,7 +1138,8 @@ func GetAwardAuditList(c *gin.Context) {
 			listAwardDate = a.AwardTime.Format("2006-01-02")
 		}
 
-		list = append(list, AwardAuditListItem{
+		item := AwardAuditListItem{
+			ProjectName: a.ProjectName,
 			UpdatedAt:   a.UpdatedAt,
 			ID:          a.ID,
 			StudentName: leaderName,
@@ -1146,7 +1151,14 @@ func GetAwardAuditList(c *gin.Context) {
 			Phone:       phone,
 			SubmitTime:  submitTime,
 			Status:      mapAwardStatusToInt(a.Status),
-		})
+		}
+		if source == "proof" {
+			item.Status = mapAwardStatusToInt(a.ProofStatus)
+			item.ProofURLs = a.ProofAttachments()
+			item.ProofRejectReason = a.ProofRejectReason
+			item.SubmitTime = a.UpdatedAt.Format("2006-01-02 15:04")
+		}
+		list = append(list, item)
 	}
 
 	utils.Success(c, gin.H{
