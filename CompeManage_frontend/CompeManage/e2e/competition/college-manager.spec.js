@@ -49,7 +49,7 @@ test('college administrator edits own competition without reassigning or moving 
   await own.getByRole('button', { name: '编辑', exact: true }).click()
   await expect(page).toHaveURL(/competition\/edit\/1/)
   await expect(page.getByPlaceholder('请输入赛事名称')).toBeEnabled()
-  await expect(page.getByPlaceholder('请选择赛事负责人')).toBeDisabled()
+  await expect(page.getByPlaceholder('可留空，点击选择赛事负责人')).toBeDisabled()
   await expect(page.getByRole('combobox', { name: '所属单位', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
   await page.locator('.el-form-item').filter({ hasText: '赛事类型' }).locator('.el-select').click()
@@ -107,4 +107,51 @@ test('own registration configuration can be edited', async ({ page }) => {
 test('direct summary editing for another competition returns to the list', async ({ page }) => {
   await page.goto('/#/summary/summary/edit/2')
   await expect(page).toHaveURL(/summary\/summary-list/)
+})
+
+test('school administrator can clear all competition managers and keep the owning college', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('role', 'school_admin')
+    localStorage.setItem('userInfo', JSON.stringify({ id: 1, name: '校级管理员' }))
+  })
+
+  let updatePayload
+  await page.route('**/api/comp/1', async route => {
+    if (route.request().method() === 'PUT') {
+      updatePayload = route.request().postDataJSON()
+      await route.fulfill({ json: { code: 200, message: 'success', data: {} } })
+      return
+    }
+
+    await route.fulfill({
+      json: {
+        code: 200,
+        message: 'success',
+        data: {
+          ...comp(1, true),
+          manager_id: 10,
+          manager_ids: [10],
+          manager: { id: 10, username: 'T001', realname: '负责人', college: '学院甲' },
+          managers: [{ id: 10, username: 'T001', realname: '负责人', college: '学院甲' }],
+          capabilities: { ...caps(true), can_reassign_manager: true, can_change_college: true },
+        },
+      },
+    })
+  })
+
+  await page.goto('/#/competition/edit/1')
+  await expect(page.locator('.manager-tags .el-tag')).toHaveCount(1)
+  await page.locator('.manager-tags .el-tag__close').click()
+  await expect(page.locator('.manager-tags .el-tag')).toHaveCount(0)
+
+  const updateRequest = page.waitForRequest(request =>
+    new URL(request.url()).pathname === '/api/comp/1' && request.method() === 'PUT',
+  )
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await updateRequest
+
+  expect(updatePayload.manager_ids).toEqual([])
+  expect(updatePayload.manager_id).toBe(0)
+  expect(updatePayload.college).toBe('学院甲')
+  expect(updatePayload.allow_incomplete).toBeUndefined()
 })
