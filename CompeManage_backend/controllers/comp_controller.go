@@ -1079,16 +1079,21 @@ func UpdateCompetition(c *gin.Context) {
 		utils.Forbidden(c, "仅校级管理员可以保存待补全赛事")
 		return
 	}
-	managerIDs, managerErr := normalizeCompetitionManagerIDs(req.ManagerIDs, req.ManagerID, req.AllowIncomplete)
+	currentManagerIDs := competitionManagerIDs(comp)
+	managerIDs := currentManagerIDs
+	var managerErr error
+	if req.ManagerIDs != nil {
+		// An explicit manager_ids array is authoritative; an empty array clears
+		// all managers without requiring allow_incomplete.
+		managerIDs, managerErr = normalizeCompetitionManagerIDs(req.ManagerIDs, 0, true)
+	} else if req.ManagerID > 0 && req.ManagerID != comp.ManagerID {
+		// Legacy clients that only send manager_id can replace the primary
+		// manager; omitted or unchanged values preserve co-managers.
+		managerIDs, managerErr = normalizeCompetitionManagerIDs(nil, req.ManagerID, false)
+	}
 	if managerErr != nil {
 		respondCompetitionMutationError(c, "更新失败", managerErr)
 		return
-	}
-	currentManagerIDs := competitionManagerIDs(comp)
-	if req.ManagerIDs == nil && req.ManagerID == comp.ManagerID {
-		// Old clients only send manager_id. Preserve co-managers when their
-		// primary manager was not changed by that client.
-		managerIDs = currentManagerIDs
 	}
 	managerChanged := !sameCompetitionManagerOrder(managerIDs, currentManagerIDs)
 	if !managerChanged {
@@ -1098,8 +1103,8 @@ func UpdateCompetition(c *gin.Context) {
 	primaryManagerID := primaryCompetitionManagerID(managerIDs)
 	primaryChanged := primaryManagerID != comp.ManagerID
 	req.CompLevel = strings.TrimSpace(req.CompLevel)
-	if (req.CompLevel == "" && comp.CompLevel != "") || (len(managerIDs) == 0 && len(currentManagerIDs) > 0) {
-		utils.BadRequest(c, "已填写的赛事级别和负责人不能为空")
+	if req.CompLevel == "" && comp.CompLevel != "" {
+		utils.BadRequest(c, "已填写的赛事级别不能为空")
 		return
 	}
 	if managerChanged && !canReassign {
@@ -1143,20 +1148,16 @@ func UpdateCompetition(c *gin.Context) {
 		var collegeID *uint
 		if canReassign && scoped {
 			collegeID = comp.CollegeID
-			if primaryChanged || (comp.CollegeID == nil && primaryManagerID > 0) {
-				if len(managerIDs) == 0 {
-					collegeID = nil
-				} else {
-					managerByID := make(map[uint]models.User, len(validatedManagers))
-					for _, manager := range validatedManagers {
-						managerByID[manager.ID] = manager
-					}
-					manager := managerByID[primaryManagerID]
-					var err error
-					collegeID, err = resolveUnitCollegeID(tx, manager.College)
-					if err != nil {
-						return err
-					}
+			if primaryManagerID > 0 && (primaryChanged || comp.CollegeID == nil) {
+				managerByID := make(map[uint]models.User, len(validatedManagers))
+				for _, manager := range validatedManagers {
+					managerByID[manager.ID] = manager
+				}
+				manager := managerByID[primaryManagerID]
+				var err error
+				collegeID, err = resolveUnitCollegeID(tx, manager.College)
+				if err != nil {
+					return err
 				}
 			}
 		} else if !scoped {

@@ -189,15 +189,11 @@ const confirmManagerSelection = () => {
     form.manager_ids = form.managers.map(manager => Number(manager.id));
     form.manager_id = form.manager_ids[0] || '';
     form.manager = form.managers.map(manager => manager.name).filter(Boolean).join('、');
-    form.college = form.managers[0]?.college || '';
+    if (form.managers[0]?.college) form.college = form.managers[0].college;
     managerDialogVisible.value = false;
 };
 
 const removeManager = (managerId) => {
-    if (form.managers.length <= 1) {
-        ElMessage.warning('至少保留一位赛事负责人');
-        return;
-    }
     selectedManagerDraft.value = [...form.managers];
     const index = selectedManagerDraft.value.findIndex(manager => Number(manager.id) === Number(managerId));
     if (index >= 0) {
@@ -249,7 +245,7 @@ const handleSubmit = async (formEl) => {
                 college: form.college,
                 desc: form.desc,
                 year: form.year,
-                ...(!form.comp_level || !form.manager_ids.length ? { allow_incomplete: true } : {}),
+                ...(!form.comp_level ? { allow_incomplete: true } : {}),
             });
             ElMessage.success('修改成功！');
             router.push({ name: 'CompetitionList' });
@@ -333,11 +329,11 @@ onMounted(async () => {
                 <el-row :gutter="20">
                     <el-col :span="12">
                         <el-form-item label="赛事负责人" prop="manager">
-                            <el-input v-model="form.manager" :disabled="!capabilities.can_reassign_manager" placeholder="请选择赛事负责人" readonly class="manager-input"
+                            <el-input v-model="form.manager" :disabled="!capabilities.can_reassign_manager" placeholder="可留空，点击选择赛事负责人" readonly class="manager-input"
                                 @click="openManagerSelect" />
                             <div v-if="form.managers.length" class="manager-tags">
                                 <el-tag v-for="manager in form.managers" :key="manager.id"
-                                    :closable="capabilities.can_reassign_manager && form.managers.length > 1"
+                                    :closable="capabilities.can_reassign_manager"
                                     @close="removeManager(manager.id)">
                                     {{ manager.name }}<span v-if="manager.work_id">（{{ manager.work_id }}）</span>
                                 </el-tag>
