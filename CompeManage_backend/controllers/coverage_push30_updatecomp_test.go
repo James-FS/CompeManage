@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"CompeManage_backend/middleware"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -125,6 +126,36 @@ func TestUpdateCompetition_AssignLevelBeforeManager(t *testing.T) {
 	body["allow_incomplete"] = true
 	body["comp_level"] = "国家级"
 	body["manager_id"] = 0
+	_, w, c := buildAuthPOSTJSON(body)
+	c.Params = []gin.Param{{Key: "id", Value: "1"}}
+	c.Set("user_id", uint(1))
+	c.Set("role_code", "school_admin")
+	c.Set("permission_codes", []string{"comp:update"})
+	UpdateCompetition(c)
+
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUpdateCompetition_ClearsManagersAndPreservesCollege(t *testing.T) {
+	mock := setupCompDBMock(t)
+	previousRedis := middleware.RedisClient
+	middleware.RedisClient = nil
+	t.Cleanup(func() { middleware.RedisClient = previousRedis })
+
+	mock.ExpectQuery("SELECT .* FROM `comp_directories`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_code", "comp_name", "comp_level", "comp_type", "organizer", "undertaker", "college_id", "year", "manager_ids", "manager_id"}).
+			AddRow(1, "X2026001", "原赛事", "校级", "A类", "主办方", "承办方", 7, 2026, []byte(`[10]`), 10))
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `comp_directories` SET").
+		WithArgs(7, "校级", "新名字", "个人赛", "描述", nil, "[]", "教务处", "学院", 2026, sqlmock.AnyArg(), 1).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	body := compUpdateBody()
+	body["manager_ids"] = []uint{}
+	body["manager_id"] = 0
+	body["college"] = ""
 	_, w, c := buildAuthPOSTJSON(body)
 	c.Params = []gin.Param{{Key: "id", Value: "1"}}
 	c.Set("user_id", uint(1))
