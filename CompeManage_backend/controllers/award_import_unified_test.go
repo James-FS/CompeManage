@@ -29,7 +29,7 @@ func TestUnifiedRowsFlagMissingProjectNamesEvenWhenCompetitionDoesNotMatch(t *te
 		{CompID: 1, MatchStatus: "matched", ProjectName: " \t "},
 		{CompName: "不存在的赛事", MatchStatus: "unmatched", Error: "赛事不存在", ProjectName: ""},
 	}
-	require.NoError(t, validateUnifiedAwardRows(nil, rows, false))
+	require.NoError(t, validateUnifiedAwardRows(nil, nil, rows, false))
 	require.Equal(t, "参赛项目名称不能为空", rows[0].Error)
 	require.Equal(t, "赛事不存在；参赛项目名称不能为空", rows[1].Error)
 }

@@ -48,6 +48,8 @@ func TestRegistrationReviewAndFileRequestIDsBeforeAuthentication(t *testing.T) {
 		{"POST", "/api/review/submit"},
 		{"GET", "/api/review/my/works"},
 		{"GET", "/api/award/student/my-awards"},
+		{"PUT", "/api/award/student/7/proofs"},
+		{"PUT", "/api/award/audit/7/proofs"},
 		{"GET", "/api/file/download/work/example.zip"},
 	} {
 		w := httptest.NewRecorder()

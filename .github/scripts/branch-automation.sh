@@ -30,6 +30,32 @@ verified_run() {
   done
 }
 
+sync_release_history() {
+  local -n develop=$1
+  local main=$2 unique tree sync
+  local -a parents
+  unique=$(git rev-list --max-count=2 "$develop..$main")
+  read -ra parents <<< "$(git show -s --format=%P "$main")"
+  # A release PR adds a two-parent merge whose tree is exactly its PR head.
+  if [[ "$unique" != "$main" || ${#parents[@]} != 2 ]] ||
+     ! git diff --quiet "$main^2" "$main"; then
+    summary "- develop: blocked because main has independent changes or unexpected history"
+    echo '::error::Review and merge main into develop before release.' >&2
+    return 1
+  fi
+  tree=$(git merge-tree --write-tree "$develop" "$main")
+  if [[ "$tree" != "$(git rev-parse "$develop^{tree}")" ]]; then
+    echo '::error::Merging main would change develop. Resolve manually.' >&2
+    return 1
+  fi
+  sync=$(git -c user.name='github-actions[bot]' \
+    -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+    commit-tree "$tree" -p "$develop" -p "$main" -m "Merge main release history into develop")
+  git push origin "$sync:refs/heads/develop"
+  summary "- Synced main into develop at $sync without changing files."
+  develop=$sync
+}
+
 prepare() {
   local source target source_sha target_sha candidate tree code candidate_ref previous verification receipt
   local -a sources
@@ -58,9 +84,7 @@ prepare() {
     candidate_ref=
     if [[ "$MODE" == release ]]; then
       if ! git merge-base --is-ancestor "$target_sha" "$source_sha"; then
-        summary "- develop: blocked because main has independent commits"
-        echo '::error::main has commits outside develop. Sync main back into develop before release.'
-        return 1
+        sync_release_history source_sha "$target_sha"
       fi
       candidate=$source_sha
     else

@@ -21,7 +21,7 @@ services:
   redis:
     image: redis:latest
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_PORT:-16379}:6379"
     restart: always
     volumes:
       - redis_data:/data   # 使用下方声明的命名数据卷

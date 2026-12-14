@@ -3,12 +3,13 @@ package utils
 import (
 	"CompeManage_backend/database"
 	"CompeManage_backend/models"
+	"context"
 	"log"
 	"sync"
 	"time"
 )
 
-func StartCompStatusScheduler(interval time.Duration, onChange ...func()) (stop func()) {
+func StartCompStatusScheduler(interval time.Duration, onChange ...func(context.Context)) (stop func()) {
 	stopCh := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
@@ -37,12 +38,14 @@ func StartCompStatusScheduler(interval time.Duration, onChange ...func()) (stop 
 	}
 }
 
-func updateExpiredComps(onChange ...func()) {
+func updateExpiredComps(onChange ...func(context.Context)) {
+	ctx := database.WithCacheEvents(context.Background())
+	db := database.DB.WithContext(ctx)
 	changed := false
 	defer func() {
 		if changed {
 			for _, notify := range onChange {
-				notify()
+				notify(ctx)
 			}
 		}
 	}()
@@ -50,7 +53,7 @@ func updateExpiredComps(onChange ...func()) {
 
 	// 1) 未开始 -> 进行中：报名开始后自动进入进行中。
 	var startedIDs []uint
-	err := database.DB.Model(&models.CompDetail{}).
+	err := db.Model(&models.CompDetail{}).
 		Where("reg_start_time <= ?", now).
 		Pluck("comp_id", &startedIDs).Error
 	if err != nil {
@@ -59,7 +62,7 @@ func updateExpiredComps(onChange ...func()) {
 	}
 
 	if len(startedIDs) > 0 {
-		startResult := database.DB.Model(&models.CompDirectory{}).
+		startResult := db.Model(&models.CompDirectory{}).
 			Where("id IN ? AND status = 0", startedIDs).
 			Update("status", 1)
 
@@ -75,7 +78,7 @@ func updateExpiredComps(onChange ...func()) {
 
 	// 2) 进行中 -> 已结束：报名与作品提交都过期后自动结束。
 	var expiredIDs []uint
-	err = database.DB.Model(&models.CompDetail{}).
+	err = db.Model(&models.CompDetail{}).
 		Where("GREATEST(reg_end_time, submit_end_time) < ?", now).
 		Pluck("comp_id", &expiredIDs).Error
 	if err != nil {
@@ -84,7 +87,7 @@ func updateExpiredComps(onChange ...func()) {
 	}
 
 	if len(expiredIDs) > 0 {
-		endResult := database.DB.Model(&models.CompDirectory{}).
+		endResult := db.Model(&models.CompDirectory{}).
 			Where("id IN ? AND status = 1", expiredIDs).
 			Update("status", 2)
 

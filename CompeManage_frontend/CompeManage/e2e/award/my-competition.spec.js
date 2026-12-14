@@ -100,3 +100,26 @@ test('提交人可以撤回待审核申报并打开预填的重提表单', async
   await expect(page.getByPlaceholder('请按获奖证明填写项目名称')).toHaveValue('待审核项目')
   await expect(page.getByRole('button', { name: '选择赛事', exact: true })).toBeDisabled()
 })
+
+test('导入获奖补传证明，审核通过后保留查看入口并锁定', async ({ page }) => {
+  const record = { ...awards[3], proof_status: 'missing', can_edit_proof: true, update_time: '2026-12-01T10:00:00+08:00' }
+  await setup(page, [record])
+  const url = '/api/file/download/award_cert/01234567890123456789012345678901_proof.pdf'
+  await page.route('**/api/upload**', route => route.fulfill({ json: { code: 200, data: { url } } }))
+  await page.route('**/api/award/student/4/proofs', route => {
+    expect(route.request().postDataJSON()).toEqual({ update_time: record.update_time, proof_urls: [url] })
+    Object.assign(record, { proof_status: 'pending', proof_url: url })
+    return route.fulfill({ json: { code: 200 } })
+  })
+  await page.getByRole('tab', { name: '我的获奖' }).click()
+  await page.getByRole('button', { name: '补传证明' }).click()
+  await page.locator('input[type=file]').setInputFiles({ name: 'proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') })
+  await page.getByRole('button', { name: '提交证明' }).click()
+  await expect(page.getByText('证明待审核', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '修改证明' })).toBeVisible()
+  Object.assign(record, { proof_status: 'approved', can_edit_proof: false })
+  await page.reload()
+  await expect(page.getByText('证明已通过', { exact: true })).toBeVisible()
+  await expect(page.getByText('查看证明材料')).toBeVisible()
+  await expect(page.getByRole('button', { name: '修改证明' })).toHaveCount(0)
+})

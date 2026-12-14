@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"CompeManage_backend/database"
+	"CompeManage_backend/middleware"
 	"CompeManage_backend/models"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -347,6 +349,26 @@ func TestRejectAudit_AlreadyAudited(t *testing.T) {
 }
 
 // ===================== BatchPassAwardAudit =====================
+
+func TestBatchAwardAuditRollbackKeepsDashboardCache(t *testing.T) {
+	ensureRedisForUserList(t)
+	previous := database.DB
+	t.Cleanup(func() { database.DB = previous })
+	mock := setupUserManageDBMock(t)
+	key := middleware.VersionedCacheKey(t.Context(), middleware.DashboardCache, "overview")
+	for _, audit := range []gin.HandlerFunc{BatchPassAwardAudit, BatchRejectAwardAudit} {
+		mock.ExpectBegin()
+		mock.ExpectExec("UPDATE .awards.").WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectQuery("SELECT .* FROM .awards.").WillReturnError(errors.New("read failed"))
+		mock.ExpectRollback()
+		_, w, c := buildAuthPOSTJSON(gin.H{"ids": []uint{1}, "reason": "资料不全"})
+		c.Set("user_id", uint(1))
+		audit(c)
+		assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+		assert.Equal(t, key, middleware.VersionedCacheKey(t.Context(), middleware.DashboardCache, "overview"))
+	}
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
 
 func TestBatchPassAudit_EmptyIDs(t *testing.T) {
 	mock := setupAwardDBMock(t)

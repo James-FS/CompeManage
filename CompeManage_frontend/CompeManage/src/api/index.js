@@ -131,6 +131,8 @@ export const api = {
   // 一键三合一上报 Excel（附件1+附件2+汇总表）
   exportAwardReport: (year) => get(`/api/award/export/report${year ? `?year=${year}` : ''}`, {}, { responseType: 'blob' }),
   getMyAwardList: (params, config) => get('/api/award/student/my-awards', params, config),
+  updateStudentAwardProofs: (id, data) => put(`/api/award/student/${id}/proofs`, data, { handleErrorLocally: true }),
+  auditAwardProofs: (id, data) => put(`/api/award/audit/${id}/proofs`, data, { handleErrorLocally: true }),
   getAwardAuditList: (params) => get('/api/award/audit/list', params),
   getAwardAuditDetail: (id) => get(`/api/award/audit/detail/${id}`),
   passAwardAudit: (id, updateTime) => put(`/api/award/audit/${id}/pass`, { update_time: updateTime }),

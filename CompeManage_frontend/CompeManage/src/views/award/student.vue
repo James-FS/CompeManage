@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Trophy, Timer, DocumentChecked, Calendar, Paperclip } from '@element-plus/icons-vue'
 import api from '@/api'
 import AwardChangeHistory from '@/components/AwardChangeHistory.vue'
+import FileUploadField from '@/components/FileUploadField.vue'
 import RequestIssue from '@/components/RequestIssue.vue'
 import { listFeedback, readRequestFailure } from '@/utils/requestFeedback'
 import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
@@ -148,6 +149,39 @@ const goDeclare = () => {
   router.push('/award/student/declare')
 }
 
+const proofLabels = { missing: '未上传', pending: '待审核', approved: '已通过', rejected: '已驳回' }
+const proofAward = ref(null)
+const proofFiles = ref([])
+const savingProof = ref(false)
+const uploadingProof = computed(() => proofFiles.value.some(file => ['ready', 'uploading'].includes(file.status)))
+function editProof(award) {
+  proofFiles.value = normalizeAwardProofAttachments(award.proof_urls, award.proof_url)
+  proofAward.value = award
+}
+async function saveProof() {
+  const award = proofAward.value
+  const urls = proofFiles.value.map(file => file.url)
+  if (urls.some(url => !url)) return ElMessage.warning('请移除上传失败的文件后再提交')
+  if (!urls.length && award.source === 'supplement') return ElMessage.warning('待审核申报至少保留一份证明')
+  savingProof.value = true
+  try {
+    const res = await api.updateStudentAwardProofs(award.id, { update_time: award.update_time, proof_urls: urls })
+    if (res.code !== 200) throw new Error(res.message)
+    ElMessage.success(urls.length ? '证明已提交，等待审核' : '已移除证明')
+    proofAward.value = null
+    await fetchMyAwardList()
+  } catch (error) {
+    const { status, detail } = readRequestFailure(error)
+    const uncertain = !status || status === 408 || status >= 500
+    ElMessage.error(uncertain ? '提交结果未确认，请核对获奖记录' : detail || '保存证明失败')
+    if (uncertain || [403, 404, 409].includes(status)) {
+      proofAward.value = null
+      await fetchMyAwardList()
+    }
+  } finally {
+    savingProof.value = false
+  }
+}
 const downloadProof = (url, name = '获奖证明') => api.openAttachment(url, false, name)
 
 async function withdrawAward(award) {
@@ -413,6 +447,12 @@ onMounted(() => {
                     <el-icon><Calendar /></el-icon>
                     审核时间：{{ formatDateTime(award.audit_time) }}
                   </span>
+                  <el-tag v-if="proofLabels[award.proof_status]" size="small" :type="award.proof_status === 'approved' ? 'success' : 'info'">
+                    证明{{ proofLabels[award.proof_status] }}
+                  </el-tag>
+                  <el-button v-if="award.can_edit_proof" size="small" type="primary" plain @click="editProof(award)">
+                    {{ award.proof_url ? '修改证明' : '补传证明' }}
+                  </el-button>
                   <el-popover v-if="award.proof_urls?.length > 1" trigger="click" placement="bottom-start" :width="250">
                     <template #reference>
                       <el-button link type="primary" :icon="Paperclip">查看证明材料（{{ award.proof_urls.length }}）</el-button>
@@ -442,6 +482,7 @@ onMounted(() => {
                   <el-button v-else type="primary" size="small" @click="goResubmit(award)">修改后重新提交</el-button>
                 </div>
               </div>
+              <div v-if="award.proof_reject_reason" class="reject-box">证明驳回原因：{{ award.proof_reject_reason }}</div>
               <div class="reject-box" v-if="tab.name === 'declaration' && award.status === 'rejected'">
                 <span v-if="award.reject_reason">驳回原因：{{ award.reject_reason }}</span>
                 <span v-else>审核未通过</span>
@@ -466,6 +507,21 @@ onMounted(() => {
         </div>
       </el-tab-pane>
     </el-tabs>
+    <el-dialog :model-value="!!proofAward" title="获奖证明" width="min(520px, 94vw)" destroy-on-close
+      :close-on-click-modal="false" :close-on-press-escape="!savingProof" :show-close="!savingProof" @close="proofAward = null">
+      <template v-if="proofAward">
+        <strong>{{ proofAward.project_name || proofAward.competition.comp_name }} · {{ proofAward.award_level }}</strong>
+        <p>同一团队共用这些证明。老师审核通过后，学生将无法再修改。</p>
+        <FileUploadField v-model="proofFiles" business-type="award_cert" auto-upload variant="button"
+          button-text="添加证明材料" :disabled="savingProof || uploadingProof" @preview="file => downloadProof(file.url, file.name)" />
+      </template>
+      <template #footer>
+        <el-button :disabled="savingProof" @click="proofAward = null">取消</el-button>
+        <el-button type="primary" :loading="savingProof" :disabled="uploadingProof || (!proofFiles.length && !proofAward?.proof_url)" @click="saveProof">
+          {{ proofFiles.length ? '提交证明' : '移除全部证明' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 <style scoped lang="scss">

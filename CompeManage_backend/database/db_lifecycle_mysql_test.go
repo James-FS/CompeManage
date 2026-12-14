@@ -37,7 +37,7 @@ func TestDBLifecycleMySQL_InitAndMigrate(t *testing.T) {
 	assert.NotNil(t, GetDB())
 
 	// autoMigrate 幂等：再跑一遍
-	autoMigrate()
+	require.NoError(t, migrateSchema(GetDB(), true))
 }
 
 func TestUserRealnameMigrationMySQL(t *testing.T) {
@@ -72,17 +72,17 @@ func TestEnsureUserRoleUniqueIndexMySQL(t *testing.T) {
 
 // ===================== seed 错误分支（隔离 MySQL） =====================
 
-// 缺角色/缺父权限时各 ensure* 早退不 panic
+// 软删除的唯一角色不能重复插入，必须返回失败。
 func TestInitDataMySQL_MissingParentsAndRoles(t *testing.T) {
 	db := newSeedMySQLTestDB(t)
-	InitData()
+	require.NoError(t, InitData())
 
 	// 删除父权限与 teacher 角色，触发各 ensure* 的早退/跳过分支
 	assert.NoError(t, db.Where("code IN ?", []string{"comp", "award", "declare", "review", "notice", "user"}).
 		Delete(&models.Permission{}).Error)
 	assert.NoError(t, db.Where("role_code = ?", "teacher").Delete(&models.Role{}).Error)
 
-	InitData() // 权限数据已存在 → ensure* 路径
+	require.Error(t, InitData())
 
 	// 仍不应产生 teacher 角色
 	var cnt int64
@@ -92,13 +92,56 @@ func TestInitDataMySQL_MissingParentsAndRoles(t *testing.T) {
 
 // grantRolePermissionsByCode 的失败分支：角色不存在 / 权限不存在
 func TestGrantRolePermissionsByCode_Missing(t *testing.T) {
-	newSeedMySQLTestDB(t)
-	InitData()
-
-	(&permissionSeed{db: DB}).grantRolePermissionsByCode("not_exist_role", []string{"comp:list"}) // 角色缺失
-	(&permissionSeed{db: DB}).grantRolePermissionsByCode("student", []string{"no:such:perm"})     // 权限缺失
-	(&permissionSeed{db: DB}).grantRolePermissionsByCode("student", nil)                          // 空列表
+	seed := permissionSeed{roles: map[string]uint{"student": 1}, permissions: map[string]models.Permission{"comp:list": {ID: 2}}, newRoles: map[uint]bool{1: true}, granted: map[models.RolePermission]bool{}}
+	seed.grantRolePermissionsByCode("not_exist_role", []string{"comp:list"})
+	seed.grantRolePermissionsByCode("student", []string{"no:such:perm"})
+	seed.grantRolePermissionsByCode("student", nil)
+	require.Empty(t, seed.added)
 }
 
 var _ = fmt.Sprintf
 var _ = sqlmock.QueryMatcherRegexp
+
+func TestSchemaVersionMySQL(t *testing.T) {
+	db := newSeedMySQLTestDB(t)
+	// 两个实例同时升级已有业务表、尚无版本表的旧库。
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- migrateSchema(db, false) }()
+	}
+	first, second := <-results, <-results
+	require.NoError(t, first)
+	require.NoError(t, second)
+	var versions []int
+	require.NoError(t, db.Table("schema_migrations").Pluck("version", &versions).Error)
+	require.Equal(t, []int{SchemaVersion}, versions)
+
+	// 模拟手工删表。版本相同时跳过结构检查，强制迁移恢复表。
+	audit := &models.UserRoleAudit{}
+	require.NoError(t, db.Migrator().DropTable(audit))
+	require.NoError(t, migrateSchema(db, false))
+	require.False(t, db.Migrator().HasTable(audit))
+	require.NoError(t, migrateSchema(db, true))
+	require.True(t, db.Migrator().HasTable(audit))
+
+	require.NoError(t, db.Exec("INSERT INTO schema_migrations (version) VALUES (?)", SchemaVersion+1).Error)
+	for _, force := range []bool{false, true} {
+		require.ErrorContains(t, migrateSchema(db, force), "拒绝降级")
+	}
+}
+
+func TestSchemaFailureMySQL(t *testing.T) {
+	db := newSeedMySQLTestDB(t)
+	// 与业务表同名的视图会阻止建表。失败后版本不能推进，连接必须恢复外键检查。
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	require.NoError(t, db.Exec("CREATE VIEW awards AS SELECT 1 AS id").Error)
+	require.Error(t, migrateSchema(db, false))
+	var count, checks, free int
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM schema_migrations").Row().Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, db.Raw("SELECT @@FOREIGN_KEY_CHECKS, IS_FREE_LOCK(CONCAT('compemanage:schema:', MD5(DATABASE())))").Row().Scan(&checks, &free))
+	require.Equal(t, 1, checks)
+	require.Equal(t, 1, free)
+}

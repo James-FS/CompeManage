@@ -1,7 +1,11 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import * as echarts from 'echarts'
+import { init, use } from 'echarts/core'
+import { BarChart, LineChart, PieChart as PieSeries } from 'echarts/charts'
+import { GraphicComponent, GridComponent, LegendComponent, TitleComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+import { LabelLayout } from 'echarts/features'
 import { ElMessage } from 'element-plus'
 import { saveAs } from 'file-saver'
 import {
@@ -15,6 +19,11 @@ import {
   Timer
 } from '@element-plus/icons-vue'
 import api from '@/api/index'
+
+use([
+  CanvasRenderer, BarChart, LineChart, PieSeries, GraphicComponent,
+  GridComponent, LegendComponent, TitleComponent, TooltipComponent, LabelLayout,
+])
 
 const router = useRouter()
 const loading = ref(false)
@@ -79,7 +88,7 @@ const safeNumber = (value) => Number(value || 0)
 const initOrUpdateChart = (key, domRef, option) => {
   if (!domRef?.value) return
   if (!chartInstances[key]) {
-    chartInstances[key] = echarts.init(domRef.value)
+    chartInstances[key] = init(domRef.value)
   }
   chartInstances[key].setOption(option)
 }
@@ -308,7 +317,7 @@ const renderCompBarChart = () => {
   const maxNameLength = isNarrow ? 12 : 25
 
   if (!chartInstances.compBar) {
-    chartInstances.compBar = echarts.init(compBarChartRef.value)
+    chartInstances.compBar = init(compBarChartRef.value)
   } else {
     // The container height follows the selected ranking limit. Resize the
     // existing ECharts instance after Vue has updated that height.

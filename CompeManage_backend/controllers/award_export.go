@@ -254,6 +254,46 @@ func applyAwardExportCompetitionScope(q *gorm.DB, scope *UserAccessScope) *gorm.
 	}
 }
 
+func applyAwardAttachmentScope(q *gorm.DB, scope *UserAccessScope, awardAlias string) *gorm.DB {
+	if scope.IsCollegeAdmin() {
+		return applyAwardCollegeScope(q, scope, "cd", awardAlias, true)
+	}
+	return applyAwardExportCompetitionScope(q, scope)
+}
+
+func listAwardExportCompetitions(c *gin.Context, scope *UserAccessScope) {
+	year, ok := awardExportYear(c)
+	if !ok {
+		return
+	}
+	q := database.DB.WithContext(c.Request.Context()).Table("awards").
+		Joins("JOIN comp_directories cd ON cd.id = awards.comp_id AND cd.delete_time IS NULL").
+		Where("awards.delete_time IS NULL AND awards.status IN ?", awardExportFilterStatus())
+	q = applyAwardAttachmentScope(q, scope, "awards")
+	if year != "" {
+		q = q.Where("cd.year = ?", year)
+	}
+	var candidates []struct {
+		ID                                  uint
+		CompName, AwardCategory, AwardLevel string
+	}
+	if err := q.Distinct("cd.id, cd.comp_name, awards.award_category, awards.award_level").Order("cd.id DESC").Find(&candidates).Error; err != nil {
+		utils.InternalServerError(c, "查询可导出赛事失败", err)
+		return
+	}
+	list := make([]gin.H, 0)
+	var lastID uint
+	for _, row := range candidates {
+		category := awardExportCategory(row.AwardCategory, row.AwardLevel)
+		if row.ID == lastID || (category != "国家级" && category != "省级") {
+			continue
+		}
+		list = append(list, gin.H{"id": row.ID, "comp_name": row.CompName})
+		lastID = row.ID
+	}
+	utils.Success(c, gin.H{"list": list})
+}
+
 func awardExportWorkbook(c *gin.Context, kind, year, unit string, rowsByYear map[int][][]interface{}) {
 	f, err := buildAwardExportWorkbook(kind, year, unit, rowsByYear)
 	if err != nil {
@@ -299,7 +339,7 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, year str
 		Joins("LEFT JOIN users comp_manager ON comp_manager.id = cd.manager_id AND comp_manager.delete_time IS NULL").
 		Where("awards.delete_time IS NULL").Where("awards.status IN ?", awardExportFilterStatus()).
 		Order(awardExportProjectOrder("awards"))
-	q = applyAwardExportCompetitionScope(q, scope)
+	q = applyAwardAttachmentScope(q, scope, "awards")
 	if year != "" {
 		q = q.Where("cd.year = ?", year)
 	}
@@ -307,11 +347,6 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, year str
 	if compID != 0 {
 		q = q.Where("awards.comp_id = ?", compID)
 	}
-	// 2026-12-02 修复：赛事负责人导出自己负责的赛事的**全部数据**（不限学生学院）。
-	// 旧逻辑按学生学院过滤，导致只能导出含本学院学生的项目。
-	// if scope.RoleCode == "competition_manager" {
-	// 	q = q.Where("EXISTS (SELECT 1 FROM award_members am WHERE am.award_id = awards.id AND am.delete_time IS NULL AND am.college = ?)", scope.College)
-	// }
 	var projects []struct {
 		ID                                                       uint
 		ProjectName, Track, AwardLevel, AwardCategory, AwardName string
@@ -404,7 +439,7 @@ func buildAwardStudentRows(ctx context.Context, scope *UserAccessScope, year str
 		Joins("LEFT JOIN users comp_manager ON comp_manager.id = cd.manager_id AND comp_manager.delete_time IS NULL").
 		Where("am.delete_time IS NULL").Where("a.status IN ?", awardExportFilterStatus()).
 		Order(awardExportProjectOrder("a") + ", am.id ASC")
-	q = applyAwardExportCompetitionScope(q, scope)
+	q = applyAwardAttachmentScope(q, scope, "a")
 	if year != "" {
 		q = q.Where("cd.year = ?", year)
 	}
@@ -412,11 +447,6 @@ func buildAwardStudentRows(ctx context.Context, scope *UserAccessScope, year str
 	if compID != 0 {
 		q = q.Where("a.comp_id = ?", compID)
 	}
-	// 2026-12-02 修复：赛事负责人导出自己负责的赛事的**全部数据**（不限学生学院）。
-	// 旧逻辑按学生学院过滤，导致只能导出本学院学生。
-	// if scope.RoleCode == "competition_manager" {
-	// 	q = q.Where("am.college = ?", scope.College)
-	// }
 	var list []struct {
 		AwardID                                                                                        uint
 		Track                                                                                          string

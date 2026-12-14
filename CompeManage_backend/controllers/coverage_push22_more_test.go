@@ -98,50 +98,30 @@ func TestGetRegConfig_ExpertsBranch(t *testing.T) {
 // ===================== GetStatisticsDashboard 剩余分支 =====================
 
 func dashboardCountOK(mock sqlmock.Sqlmock, n int) {
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `registers`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `registers`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `registers`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_declarations`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_declarations`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `summaries`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(n)))
+	mock.ExpectQuery("SELECT count.* FROM .comp_directories.").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(n))
+	mock.ExpectQuery("SELECT COUNT.* FROM .registers.").
+		WillReturnRows(sqlmock.NewRows([]string{"total", "pending", "passed"}).AddRow(n, n, 0))
+	mock.ExpectQuery("SELECT COUNT.* FROM .comp_declarations.").
+		WillReturnRows(sqlmock.NewRows([]string{"total", "pending"}).AddRow(n, n))
+	mock.ExpectQuery("SELECT count.* FROM .awards.").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(n))
+	mock.ExpectQuery("SELECT COUNT.* FROM .awards.").
+		WillReturnRows(sqlmock.NewRows([]string{"teams", "students"}).AddRow(n, n))
+	mock.ExpectQuery("SELECT count.* FROM .summaries.").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(n))
 }
 
 func TestGetStatisticsDashboard_MonthsClampAndFallbacks(t *testing.T) {
 
 	mock := setupUnorderedDBMock(t)
-	defer mock.ExpectationsWereMet()
-
+	mock.MatchExpectationsInOrder(true)
 	dashboardCountOK(mock, 0)
-	// 分布扫描失败 → 回落空数组
-	mock.ExpectQuery("SELECT COALESCE\\(comp_level").
-		WillReturnError(fmt.Errorf("db error"))
-	mock.ExpectQuery("SELECT COALESCE\\(users.college").
-		WillReturnError(fmt.Errorf("db error"))
-	// 月度统计（reg/award 月计数）
-	for i := 0; i < 6; i++ {
-		mock.ExpectQuery("SELECT count\\(\\*\\) FROM `registers`").
-			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-		mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	for range 2 {
+		mock.ExpectQuery("SELECT COALESCE").WillReturnError(fmt.Errorf("db error"))
 	}
-	// 学院排名 / 级别统计等尾部查询
-	for i := 0; i < 8; i++ {
-		mock.ExpectQuery("(?s)SELECT .*").
-			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	for range 3 {
+		mock.ExpectQuery("SELECT .*").WillReturnRows(sqlmock.NewRows([]string{"month", "value"}))
 	}
 
 	managed := uint(3)
@@ -151,6 +131,8 @@ func TestGetStatisticsDashboard_MonthsClampAndFallbacks(t *testing.T) {
 	c.Set("managed_college_id", &managed)
 	GetStatisticsDashboard(c)
 
+	assert.Contains(t, w.Body.String(), "partial")
+	assert.NoError(t, mock.ExpectationsWereMet())
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
@@ -177,7 +159,7 @@ func TestGetStatisticsDashboard_RegistrationsCountError(t *testing.T) {
 
 	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `comp_directories`").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `registers`").
+	mock.ExpectQuery("SELECT COUNT.* FROM .registers.").
 		WillReturnError(fmt.Errorf("db error"))
 
 	_, w, c := buildGET("/api/statistics/dashboard")

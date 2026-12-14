@@ -82,7 +82,8 @@ func TestTeamAwardImportMySQL(t *testing.T) {
 	}
 	retried := invoke(ImportUnifiedAward, rows)
 	require.Equal(t, 0, retried.Success)
-	require.Equal(t, 3, retried.Existing)
+	require.Equal(t, 2, retried.Existing)
+	require.Contains(t, retried.Rows[2].Error, "参赛项目名称不能为空")
 	newUpload := makeRow("new-upload", "0002，0001", "同名", "创新赛道")
 	duplicate := invoke(PreviewUnifiedAwardImport, []AwardImportRow{newUpload})
 	require.Len(t, duplicate.Rows[0].PossibleDuplicates, 1)

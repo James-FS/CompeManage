@@ -7,7 +7,7 @@ metadata:
 ---
 # Testing
 
-**References:** [Backend test patterns](../../../docs/测试与验收.md#后端测试编写) · [Backend verification](../../../docs/后端开发.md#后端验证与构建)
+**References:** [Backend test patterns](../../../docs/development/测试与验收.md#后端测试编写) · [Backend verification](../../../docs/development/后端开发.md#后端验证与构建)
 
 ## Rules
 

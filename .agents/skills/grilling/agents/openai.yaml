@@ -1,0 +1,4 @@
+interface:
+  display_name: "方案访谈"
+  short_description: "用户要求推敲方案或需要分轮确认影响实现的业务决策时使用"
+  default_prompt: "请用 $grilling 帮我明确方案中的关键业务决策。"

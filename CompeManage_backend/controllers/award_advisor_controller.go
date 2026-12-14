@@ -314,7 +314,7 @@ func awardEditSnapshot(a models.Award) string {
 	if len(a.ProofURLs) > 1 {
 		proof = a.ProofURLs
 	}
-	b, _ := json.Marshal(gin.H{"project_name": a.ProjectName, "award_category": a.AwardCategory, "award_name": a.AwardName, "award_time": a.AwardTime, "proof_url": proof, "remark": a.Remark, "status": a.Status})
+	b, _ := json.Marshal(gin.H{"project_name": a.ProjectName, "track": a.Track, "source": a.Source, "award_category": a.AwardCategory, "award_name": a.AwardName, "award_time": a.AwardTime, "proof_url": proof, "remark": a.Remark, "status": a.Status})
 	return string(b)
 }
 

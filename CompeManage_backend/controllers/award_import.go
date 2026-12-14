@@ -39,10 +39,13 @@ var awardTemplateNotes = []string{
 }
 
 type AwardImportRow struct {
-	MemberStudentIDs   *string                  `json:"member_student_ids,omitempty"`
-	Track              string                   `json:"track,omitempty"`
-	ImportRowKey       string                   `json:"import_row_key,omitempty"`
-	TeamMembers        []AwardImportMember      `json:"team_members,omitempty"`
+	MemberStudentIDs   *string             `json:"member_student_ids,omitempty"`
+	Track              string              `json:"track,omitempty"`
+	ImportRowKey       string              `json:"import_row_key,omitempty"`
+	TeamMembers        []AwardImportMember `json:"team_members,omitempty"`
+	MergeAwardID       uint                `json:"merge_award_id,omitempty"`
+	MergeVersion       *time.Time          `json:"merge_version,omitempty"`
+	mergeTarget        *models.Award
 	DuplicateDecision  string                   `json:"duplicate_decision,omitempty"`
 	DuplicateAwardIDs  []uint                   `json:"duplicate_award_ids,omitempty"`
 	PossibleDuplicates []AwardImportDuplicate   `json:"possible_duplicates,omitempty"`
@@ -988,7 +991,7 @@ func PreviewAwardImport(c *gin.Context) {
 		utils.BadRequest(c, err.Error())
 		return
 	}
-	_, _, ok := requireAwardCompetition(c, compID)
+	scope, _, ok := requireAwardCompetition(c, compID)
 	if !ok {
 		return
 	}
@@ -998,7 +1001,7 @@ func PreviewAwardImport(c *gin.Context) {
 		utils.InternalServerError(c, "读取报名要求失败", err)
 		return
 	}
-	result, bad, err := validateAwardImportBatch(db, compID, rows, setting.RequireRegistration)
+	result, bad, err := validateAwardImportBatch(db, scope, compID, rows, setting.RequireRegistration)
 	if err != nil {
 		utils.InternalServerError(c, "预校验失败", err)
 		return
@@ -1038,7 +1041,7 @@ func ImportAward(c *gin.Context) {
 		}
 		competitionLockWait = time.Since(stageStarted)
 		stageStarted = time.Now()
-		rows, bad, err = validateAwardImportBatch(tx, compID, input, setting.RequireRegistration)
+		rows, bad, err = validateAwardImportBatch(tx, scope, compID, input, setting.RequireRegistration)
 		validationDuration = time.Since(stageStarted)
 		if err != nil {
 			return err
@@ -1056,6 +1059,10 @@ func ImportAward(c *gin.Context) {
 	})
 	transactionDuration := time.Since(transactionStarted)
 	commitDuration := transactionDuration - transactionCallbackDuration
+	if errors.Is(err, errAwardSubmissionChanged) {
+		awardEditConflict(c)
+		return
+	}
 	if err != nil {
 		log.Printf("[award-import] failed comp_id=%d rows=%d setting_lock_wait=%s competition_lock_wait=%s validate=%s write=%s commit=%s transaction=%s total=%s", compID, len(input), settingLockWait, competitionLockWait, validationDuration, writeDuration, commitDuration, transactionDuration, time.Since(requestStarted))
 		utils.InternalServerError(c, "导入失败，本次写入已全部回滚，请重新提交", err)

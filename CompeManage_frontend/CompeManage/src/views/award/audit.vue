@@ -3,6 +3,8 @@ import { ref, reactive, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Search, Refresh, CircleCheck, CircleClose, Trophy, Filter } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
+import { readRequestFailure } from '@/utils/requestFeedback'
 import api from '@/api/index.js'
 
 const router = useRouter()
@@ -73,6 +75,40 @@ function handleReset() {
 
 const handleSelectionChange = (val) => {
   selectedRows.value = val
+}
+
+const auditSource = ref('supplement')
+const proofRow = ref(null)
+const proofReason = ref('')
+const reviewingProof = ref(false)
+function changeAuditSource() {
+  queryForm.status = ''
+  selectedRows.value = []
+  awardList.value = []
+  applyAwardFilters()
+}
+async function reviewProof(status) {
+  const row = proofRow.value
+  const reason = proofReason.value.trim()
+  if (status === 'rejected' && !reason) return ElMessage.warning('请填写驳回原因')
+  reviewingProof.value = true
+  try {
+    const res = await api.auditAwardProofs(row.id, { status, reason, update_time: row.update_time })
+    if (res.code !== 200) throw new Error(res.message)
+    ElMessage.success(status === 'approved' ? '证明已通过并锁定' : '证明已驳回')
+    proofRow.value = null
+    await fetchAwardList()
+  } catch (error) {
+    const { status, detail } = readRequestFailure(error)
+    const uncertain = !status || status === 408 || status >= 500
+    ElMessage.error(uncertain ? '审核结果未确认，请核对最新状态' : detail || '审核失败')
+    if (uncertain || status === 409) {
+      proofRow.value = null
+      await fetchAwardList()
+    }
+  } finally {
+    reviewingProof.value = false
+  }
 }
 
 // --- 批量操作 ---
@@ -201,6 +237,7 @@ async function fetchAwardList() {
   loading.value = true
   try {
     const params = {
+      source: auditSource.value,
       page: queryForm.page,
       page_size: queryForm.pageSize,
       keyword: queryForm.keyword,
@@ -234,6 +271,10 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
 
 <template>
   <div class="list-container">
+    <el-radio-group v-model="auditSource" @change="changeAuditSource">
+      <el-radio-button value="supplement">学生申报</el-radio-button>
+      <el-radio-button value="proof">导入获奖证明</el-radio-button>
+    </el-radio-group>
     <!-- 筛选卡片 -->
     <div class="filter-card">
       <el-form :inline="true" :model="queryForm" class="filter-form">
@@ -268,7 +309,7 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
             <el-option label="待审核" :value="0" />
             <el-option label="已通过" :value="1" />
             <el-option label="已驳回" :value="2" />
-            <el-option label="已撤回" :value="3" />
+            <el-option v-if="auditSource === 'supplement'" label="已撤回" :value="3" />
           </el-select>
         </el-form-item>
 
@@ -284,7 +325,7 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
     <!-- 表格容器 -->
     <div class="table-container">
       <!-- 操作栏 -->
-      <div class="action-bar">
+      <div v-if="auditSource === 'supplement'" class="action-bar">
         <div class="left-actions">
           <el-button type="success" plain :icon="CircleCheck" @click="handleBatchPass">
             批量通过
@@ -304,7 +345,7 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
         style="width: 100%;flex: 1;"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="40" />
+        <el-table-column v-if="auditSource === 'supplement'" type="selection" width="40" />
 
         <el-table-column label="学生信息" min-width="100" align="center" show-overflow-tooltip>
           <template #default="{ row }">
@@ -321,6 +362,7 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
           </template>
         </el-table-column>
 
+        <el-table-column v-if="auditSource === 'proof'" prop="project_name" label="项目名称" min-width="140" show-overflow-tooltip />
         <el-table-column prop="track" label="赛道名称" min-width="130" align="center" show-overflow-tooltip />
         <el-table-column label="获奖等级" width="140" align="center">
           <template #default="{ row }">
@@ -339,7 +381,7 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
           </template>
         </el-table-column>
 
-        <el-table-column prop="submit_time" label="申报时间" width="150" sortable align="center" />
+        <el-table-column prop="submit_time" :label="auditSource === 'proof' ? '更新时间' : '申报时间'" width="150" sortable align="center" />
 
         <el-table-column label="状态" width="100" align="center">
           <template #default="{ row }">
@@ -352,6 +394,10 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
 
         <el-table-column label="操作" width="220" align="center" fixed="right">
           <template #default="{ row }">
+            <el-button v-if="auditSource === 'proof'" link type="primary" @click="proofRow = row; proofReason = ''">
+              {{ row.status === 0 ? '审核证明' : '查看证明' }}
+            </el-button>
+            <template v-else>
             <el-button link class="btn-detail" @click="navigateToDetail(row)"> 详情 </el-button>
             <el-button v-if="row.status === 0" link class="btn-pass" @click="handleQuickPass(row)">
               通过
@@ -359,6 +405,7 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
             <el-button v-if="row.status === 1" link class="btn-revoke" @click="handleRevoke(row)">
               撤回审核
             </el-button>
+            </template>
           </template>
         </el-table-column>
 
@@ -373,6 +420,25 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
           v-model:current-page="queryForm.page" v-model:page-size="queryForm.pageSize" />
       </div>
     </div>
+
+    <el-dialog :model-value="!!proofRow" title="获奖证明" width="min(520px, 94vw)" :show-close="!reviewingProof"
+      :close-on-click-modal="false" :close-on-press-escape="!reviewingProof" @close="proofRow = null">
+      <template v-if="proofRow">
+        <strong>{{ proofRow.comp_name }} · {{ proofRow.project_name }} · {{ proofRow.award_level }}</strong>
+        <p v-for="file in normalizeAwardProofAttachments(proofRow.proof_urls)" :key="file.url">
+          <el-button link type="primary" @click="api.openAttachment(file.url, false, file.name)">{{ file.name }}</el-button>
+        </p>
+        <p v-if="proofRow.proof_reject_reason">驳回原因：{{ proofRow.proof_reject_reason }}</p>
+        <template v-if="proofRow.status === 0">
+          <p>通过后学生不能再修改证明。驳回证明不影响获奖统计。</p>
+          <el-input v-model="proofReason" type="textarea" maxlength="200" show-word-limit placeholder="驳回时请填写原因" />
+        </template>
+      </template>
+      <template #footer v-if="proofRow?.status === 0">
+        <el-button type="danger" plain :disabled="reviewingProof" @click="reviewProof('rejected')">驳回证明</el-button>
+        <el-button type="primary" :loading="reviewingProof" @click="reviewProof('approved')">通过并锁定</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 批量驳回弹窗 -->
     <el-dialog v-model="batchRejectDialogVisible" title="批量驳回获奖申报" width="400px" align-center>

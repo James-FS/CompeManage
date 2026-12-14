@@ -1,38 +1,22 @@
 package database
 
 import (
-	"testing"
-
-	"github.com/DATA-DOG/go-sqlmock"
+	"CompeManage_backend/models"
 	"github.com/stretchr/testify/require"
+	"testing"
 )
 
 func TestSeedRolePermissionsPreservesRevokedDefaults(t *testing.T) {
-	previousDB := DB
-	mock := setupUserRoleMigrationDBMock(t)
-	t.Cleanup(func() { DB = previousDB })
-	for _, newPermission := range []bool{false, true} {
-		seed := permissionSeed{
-			db:                    DB,
-			existingRoleIDs:       map[uint]bool{3: true},
-			existingPermissionIDs: map[uint]bool{5: !newPermission},
-		}
-		mock.ExpectBegin()
-		mock.ExpectQuery("SELECT .* FROM .roles.*FOR UPDATE").
-			WithArgs("competition_manager", 1).
-			WillReturnRows(sqlmock.NewRows([]string{"id", "role_code"}).AddRow(3, "competition_manager"))
-		mock.ExpectQuery("SELECT .* FROM .permissions.").
-			WithArgs("award:audit").
-			WillReturnRows(sqlmock.NewRows([]string{"id", "code"}).AddRow(5, "award:audit"))
-		mock.ExpectQuery("SELECT .* FROM .role_permissions.").
-			WithArgs(uint(3)).WillReturnRows(sqlmock.NewRows([]string{"permission_id"}))
-		if newPermission {
-			mock.ExpectExec("INSERT INTO .role_permissions.").WillReturnResult(sqlmock.NewResult(0, 1))
-			mock.ExpectExec("UPDATE .roles. SET .permission_version.=permission_version \\+ 1").WillReturnResult(sqlmock.NewResult(0, 1))
-		}
-		mock.ExpectCommit()
-		seed.grantRolePermissionsByCode("competition_manager", []string{"award:audit"})
-		require.NoError(t, seed.err)
-		require.NoError(t, mock.ExpectationsWereMet())
+	seed := permissionSeed{
+		roles:       map[string]uint{"competition_manager": 3},
+		permissions: map[string]models.Permission{"award:audit": {ID: 5}},
+		granted:     map[models.RolePermission]bool{},
 	}
+	grant := func() { seed.grantRolePermissionsByCode("competition_manager", []string{"award:audit"}) }
+	grant()
+	require.Empty(t, seed.added)
+	seed.newPermissions = map[uint]bool{5: true}
+	grant()
+	grant()
+	require.Equal(t, []models.RolePermission{{RoleID: 3, PermissionID: 5}}, seed.added)
 }

@@ -2,41 +2,28 @@ package database
 
 import (
 	"CompeManage_backend/models"
-	"errors"
 	"fmt"
 	"time"
-
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
-func applyCollegeAdvisorDefaults(db *gorm.DB) error {
+func (seed *permissionSeed) applyCollegeAdvisorDefaults() {
+	if seed.err != nil {
+		return
+	}
 	const name = "20261202_college_advisor_award_defaults"
-	codes := []string{"award:advisor:list", "award:advisor:update"}
-	return db.Transaction(func(tx *gorm.DB) error {
-		var role models.Role
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("role_code = ?", "college_admin").First(&role).Error; err != nil {
-			return err
+	var marker models.PermissionDefaultsMigration
+	result := seed.db.Where("name = ?", name).Limit(1).Find(&marker)
+	if result.Error != nil || result.RowsAffected > 0 {
+		seed.err = result.Error
+		return
+	}
+	for _, code := range []string{"award:advisor:list", "award:advisor:update"} {
+		p, ok := seed.permissions[code]
+		if !ok {
+			seed.err = fmt.Errorf("缺少指导获奖权限 %s", code)
+			return
 		}
-		var defined int64
-		if err := tx.Model(&models.Permission{}).Where("code IN ?", codes).Count(&defined).Error; err != nil {
-			return err
-		}
-		if defined != int64(len(codes)) {
-			return fmt.Errorf("指导获奖权限定义不完整")
-		}
-
-		var marker models.PermissionDefaultsMigration
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&marker, "name = ?", name).Error; err == nil {
-			return nil
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if err := tx.Create(&models.PermissionDefaultsMigration{Name: name, AppliedAt: time.Now()}).Error; err != nil {
-			return err
-		}
-		seed := permissionSeed{db: tx}
-		seed.grantRolePermissionsByCode(role.RoleCode, codes)
-		return seed.err
-	})
+		seed.grant(seed.roles["college_admin"], p.ID)
+	}
+	seed.err = seed.db.Create(&models.PermissionDefaultsMigration{Name: name, AppliedAt: time.Now()}).Error
 }

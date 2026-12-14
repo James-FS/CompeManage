@@ -140,9 +140,19 @@ func TestPaginatedAwardStatisticsMySQL(t *testing.T) {
 		require.Equal(t, 2, result.Total)
 		require.Len(t, result.List, 1)
 		require.Equal(t, comps[2].ID, result.List[0].ID)
+		require.Zero(t, result.List[0].AwardCount)
+		require.Zero(t, result.List[0].AwardTeamCount)
 		require.Equal(t, "工程训练中心", result.List[0].CollegeName)
 		require.NoError(t, json.Unmarshal(invoke(GetDashboardCompetitionStats, base+"?college="+url.QueryEscape("工程训练中心"), "college_admin"), &result))
 		require.Equal(t, 2, result.Total)
+		require.Len(t, result.List, 2)
+		require.EqualValues(t, 2, result.List[0].AwardTeamCount)
+		require.EqualValues(t, 4, result.List[0].AwardCount)
+		for _, sort := range []string{"reg_count", "award_team_count", "award_count"} {
+			require.NoError(t, json.Unmarshal(invoke(GetDashboardCompetitionStats, base+"?sort="+sort+"&order=ascending&page_size=1", "college_admin"), &result))
+			require.Len(t, result.List, 1)
+			require.Equal(t, comps[2].ID, result.List[0].ID, sort)
+		}
 		require.NoError(t, json.Unmarshal(invoke(GetDashboardCompetitionStats, base+"?ranking=true", "college_admin"), &result))
 		require.Equal(t, 1, result.Total)
 		require.Len(t, result.List, 1)
@@ -152,5 +162,7 @@ func TestPaginatedAwardStatisticsMySQL(t *testing.T) {
 		require.Contains(t, string(overview), "competition_colleges")
 		require.Contains(t, string(overview), "工程训练中心")
 		require.Contains(t, string(overview), "\"total_competitions\":2")
+		require.Contains(t, string(overview), "\"total_awards\":2")
+		require.Contains(t, string(overview), "\"total_award_students\":4")
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"CompeManage_backend/models"
@@ -25,10 +26,15 @@ type AwardImportMember struct {
 }
 
 type AwardImportDuplicate struct {
-	ID          uint   `json:"id"`
-	ProjectName string `json:"project_name"`
-	Track       string `json:"track"`
-	Status      string `json:"status"`
+	Source      string     `json:"source"`
+	AwardLevel  string     `json:"award_level"`
+	AwardTime   *time.Time `json:"award_time"`
+	UpdatedAt   time.Time  `json:"update_time"`
+	CanMerge    bool       `json:"can_merge"`
+	ID          uint       `json:"id"`
+	ProjectName string     `json:"project_name"`
+	Track       string     `json:"track"`
+	Status      string     `json:"status"`
 }
 
 func teamImportStudentNumbers(value string) []string {
@@ -66,7 +72,7 @@ func awardImportStudentCount(rows []AwardImportRow) int {
 	return total
 }
 
-func validateAwardImportBatch(tx *gorm.DB, compID uint, input []AwardImportRow, requireReg bool) ([]AwardImportRow, int, error) {
+func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, input []AwardImportRow, requireReg bool) ([]AwardImportRow, int, error) {
 	if len(input) == 0 || input[0].MemberStudentIDs == nil {
 		return validateAwardRows(tx, compID, input, requireReg)
 	}
@@ -120,14 +126,26 @@ func validateAwardImportBatch(tx *gorm.DB, compID uint, input []AwardImportRow, 
 	for id := range candidateIDs {
 		ids = append(ids, id)
 	}
+	mergeable := map[uint]bool{}
 	var candidates []models.Award
 	for start := 0; start < len(ids); start += awardImportBatchSize {
 		var batch []models.Award
 		if err := tx.Preload("Members").Where("id IN ? AND status IN ?", ids[start:min(start+awardImportBatchSize, len(ids))], []string{"draft", "approved", "1"}).Find(&batch).Error; err != nil {
 			return nil, 0, err
 		}
+		if scope.IsCollegeAdmin() {
+			var allowed []uint
+			q := applyAwardAuditScope(awardAuditQuery(tx), scope, "comp_directories")
+			if err := q.Where("awards.source = 'supplement' AND awards.id IN ?", ids[start:min(start+awardImportBatchSize, len(ids))]).Pluck("awards.id", &allowed).Error; err != nil {
+				return nil, 0, err
+			}
+			for _, id := range allowed {
+				mergeable[id] = true
+			}
+		}
 		candidates = append(candidates, batch...)
 	}
+	claimed := map[uint]bool{}
 	byStudent := map[uint][]models.Award{}
 	for _, award := range candidates {
 		for _, member := range award.Members {
@@ -140,6 +158,7 @@ func validateAwardImportBatch(tx *gorm.DB, compID uint, input []AwardImportRow, 
 		row.Error, row.StudentError, row.ImportStatus = "", "", ""
 		row.Existing, row.Duplicate = false, false
 		row.TeamMembers, row.Resolved, row.PossibleDuplicates = nil, nil, nil
+		row.mergeTarget = nil
 		row.Error = validateTeamImportRow(row, lookup, requireReg)
 		if row.Error == "" && previous[row.ImportRowKey] {
 			row.Existing = true
@@ -147,7 +166,20 @@ func validateAwardImportBatch(tx *gorm.DB, compID uint, input []AwardImportRow, 
 		if row.Error == "" && !row.Existing {
 			for _, award := range byStudent[row.TeamMembers[0].user.ID] {
 				if sameTeamImportAward(row, award) {
-					row.PossibleDuplicates = append(row.PossibleDuplicates, AwardImportDuplicate{ID: award.ID, ProjectName: award.ProjectName, Track: award.Track, Status: award.Status})
+					canMerge := award.Source == "supplement"
+					if canMerge && scope.IsCollegeAdmin() && !mergeable[award.ID] {
+						// 提示可能重复，不向赛事所属学院披露其他学院的申报内容。
+						row.PossibleDuplicates = append(row.PossibleDuplicates, AwardImportDuplicate{ID: award.ID, Source: award.Source})
+						continue
+					}
+					if canMerge && row.DuplicateDecision == "merge" && row.MergeAwardID == award.ID && row.MergeVersion != nil && row.MergeVersion.Equal(award.UpdatedAt) {
+						row.mergeTarget = &award
+					}
+					row.PossibleDuplicates = append(row.PossibleDuplicates, AwardImportDuplicate{
+						ID: award.ID, Source: award.Source, Status: award.Status, CanMerge: canMerge,
+						ProjectName: award.ProjectName, Track: award.Track, AwardLevel: award.AwardLevel,
+						AwardTime: award.AwardTime, UpdatedAt: award.UpdatedAt,
+					})
 				}
 			}
 			sort.Slice(row.PossibleDuplicates, func(i, j int) bool { return row.PossibleDuplicates[i].ID < row.PossibleDuplicates[j].ID })
@@ -155,16 +187,25 @@ func validateAwardImportBatch(tx *gorm.DB, compID uint, input []AwardImportRow, 
 			for _, candidate := range row.PossibleDuplicates {
 				candidateIDs = append(candidateIDs, candidate.ID)
 			}
-			if row.DuplicateDecision != "" && !slices.Equal(candidateIDs, row.DuplicateAwardIDs) {
+			if row.DuplicateDecision != "" && (len(candidateIDs) == 0 || !slices.Equal(candidateIDs, row.DuplicateAwardIDs)) {
 				row.DuplicateDecision, row.DuplicateAwardIDs = "", nil
 				row.Error = "相似获奖记录已变化，请重新核对后提交"
 			} else if len(candidateIDs) > 0 {
 				switch row.DuplicateDecision {
 				case "keep":
 					row.Existing = true
+				case "merge":
+					if row.mergeTarget == nil {
+						row.Error = "合并目标已变化或无权合并，请重新选择学生申报"
+						row.DuplicateDecision = ""
+					} else if claimed[row.MergeAwardID] {
+						row.Error = "同一学生申报只能合并一次"
+					} else {
+						claimed[row.MergeAwardID] = true
+					}
 				case "new":
 				default:
-					row.Error = "发现可能重复的获奖记录，请确认保留已有记录或新增"
+					row.Error = "发现可能重复的获奖记录，请核对后选择处理方式"
 				}
 			}
 		}
@@ -242,14 +283,20 @@ func validateTeamImportRow(row *AwardImportRow, lookup *awardImportLookup, requi
 }
 
 func sameTeamImportAward(row *AwardImportRow, award models.Award) bool {
-	if award.AwardTime == nil || award.AwardTime.Format("2006-01") != row.AwardMonth ||
-		(award.Track != "" && row.Track != "" && award.Track != row.Track) || len(award.Members) != len(row.TeamMembers) {
+	if len(award.Members) != len(row.TeamMembers) {
 		return false
 	}
-	category, categoryErr := normalizeAwardCategory(award.AwardCategory)
-	name, nameErr := normalizeAwardName(award.AwardName)
-	if categoryErr != nil || nameErr != nil || category != row.Category || name != row.AwardName {
-		return false
+	// 学生填写的月份、赛道和奖项都可能需要老师更正，只有完整成员相同才允许人工确认。
+	if award.Source != "supplement" {
+		if award.AwardTime == nil || award.AwardTime.Format("2006-01") != row.AwardMonth ||
+			(award.Track != "" && row.Track != "" && award.Track != row.Track) {
+			return false
+		}
+		category, categoryErr := normalizeAwardCategory(award.AwardCategory)
+		name, nameErr := normalizeAwardName(award.AwardName)
+		if categoryErr != nil || nameErr != nil || category != row.Category || name != row.AwardName {
+			return false
+		}
 	}
 	memberIDs := make(map[uint]bool, len(award.Members))
 	for _, member := range award.Members {
@@ -270,6 +317,7 @@ func writeAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, row
 	now := tx.NowFunc()
 	awards := make([]models.Award, 0, len(rows))
 	newRows := make([]AwardImportRow, 0, len(rows))
+	merged := 0
 	enableTracks := false
 	for _, row := range rows {
 		if row.Error != "" {
@@ -283,49 +331,55 @@ func writeAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, row
 		if err != nil {
 			return 0, 0, 0, err
 		}
+		enableTracks = enableTracks || row.Track != ""
+		if row.mergeTarget != nil {
+			if err := mergeStudentAward(tx, scope, row, month, now); err != nil {
+				return 0, 0, 0, err
+			}
+			merged++
+			continue
+		}
 		advisorInfo := "[]"
 		if len(row.Resolved) != 0 {
 			advisorInfo = advisorsMirrorJSON(row.Resolved)
 		}
 		awards = append(awards, models.Award{CompID: compID, ProjectName: row.ProjectName, Track: row.Track, ImportRowKey: &row.ImportRowKey, MembersMigrated: true, AwardCategory: row.Category, AwardName: row.AwardName, AwardLevel: row.Category + row.AwardName, AwardTime: &month, Status: "approved", Source: "import", AuditTime: &now, LevelRank: 99, AdvisorInfo: advisorInfo})
 		newRows = append(newRows, row)
-		enableTracks = enableTracks || row.Track != ""
 	}
-	if len(awards) == 0 {
-		return 0, existing, 0, nil
-	}
-	if err = tx.CreateInBatches(&awards, awardImportBatchSize).Error; err != nil {
-		return
-	}
-	members, advisors := []models.AwardMember{}, []models.AwardAdvisor{}
-	regIDs, seenRegs := []uint{}, map[uint]bool{}
-	for i, row := range newRows {
-		id := awards[i].ID
-		for _, member := range row.TeamMembers {
-			record := models.AwardMember{AwardID: id, StudentID: member.user.ID, RegID: member.regID, Name: member.Name, StudentNumber: member.StudentNumber, College: member.College, Major: member.Major, Remark: row.Remark, SubmittedCollegeID: scope.ManagedCollegeID, SubmittedBy: &scope.UserID}
-			if member.user.ClassName != nil {
-				record.Class = *member.user.ClassName
-			}
-			members = append(members, record)
-			if member.regID != nil && !seenRegs[*member.regID] {
-				seenRegs[*member.regID] = true
-				regIDs = append(regIDs, *member.regID)
-			}
-		}
-		for order, pair := range row.Resolved {
-			advisors = append(advisors, models.AwardAdvisor{AwardID: id, Username: pair.Username, Name: pair.Name, College: pair.College, Sort: order})
-		}
-	}
-	if err = tx.CreateInBatches(&members, awardImportBatchSize).Error; err != nil {
-		return
-	}
-	if len(advisors) > 0 {
-		if err = tx.CreateInBatches(&advisors, awardImportBatchSize).Error; err != nil {
+	if len(awards) > 0 {
+		if err = tx.CreateInBatches(&awards, awardImportBatchSize).Error; err != nil {
 			return
 		}
-	}
-	if err = markImportedAwardRegistrations(tx, compID, regIDs); err != nil {
-		return
+		members, advisors := []models.AwardMember{}, []models.AwardAdvisor{}
+		regIDs, seenRegs := []uint{}, map[uint]bool{}
+		for i, row := range newRows {
+			id := awards[i].ID
+			for _, member := range row.TeamMembers {
+				record := models.AwardMember{AwardID: id, StudentID: member.user.ID, RegID: member.regID, Name: member.Name, StudentNumber: member.StudentNumber, College: member.College, Major: member.Major, Remark: row.Remark, SubmittedCollegeID: scope.ManagedCollegeID, SubmittedBy: &scope.UserID}
+				if member.user.ClassName != nil {
+					record.Class = *member.user.ClassName
+				}
+				members = append(members, record)
+				if member.regID != nil && !seenRegs[*member.regID] {
+					seenRegs[*member.regID] = true
+					regIDs = append(regIDs, *member.regID)
+				}
+			}
+			for order, pair := range row.Resolved {
+				advisors = append(advisors, models.AwardAdvisor{AwardID: id, Username: pair.Username, Name: pair.Name, College: pair.College, Sort: order})
+			}
+		}
+		if err = tx.CreateInBatches(&members, awardImportBatchSize).Error; err != nil {
+			return
+		}
+		if len(advisors) > 0 {
+			if err = tx.CreateInBatches(&advisors, awardImportBatchSize).Error; err != nil {
+				return
+			}
+		}
+		if err = markImportedAwardRegistrations(tx, compID, regIDs); err != nil {
+			return
+		}
 	}
 	if enableTracks {
 		err = tx.Model(&models.CompDirectory{}).Where("id = ?", compID).Update("award_tracks_enabled", true).Error
@@ -333,5 +387,50 @@ func writeAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, row
 			return
 		}
 	}
-	return len(awards), existing, len(awards), nil
+	return len(awards) + merged, existing, len(awards) + merged, nil
+}
+
+// 在原申报上确认导入信息，保留成员、证明和变更记录。导入不代表证明通过。
+func mergeStudentAward(tx *gorm.DB, scope *UserAccessScope, row AwardImportRow, month, now time.Time) error {
+	a := *row.mergeTarget
+	before := awardEditSnapshot(a)
+	proofStatus := awardProofStatus(a)
+	updates := map[string]any{
+		"source": "import", "status": "approved", "import_row_key": row.ImportRowKey, "project_key": nil,
+		"project_name": row.ProjectName, "track": row.Track, "award_time": month,
+		"award_category": row.Category, "award_name": row.AwardName, "award_level": row.Category + row.AwardName,
+		"audit_time": now, "auditor_id": scope.UserID, "proof_status": proofStatus,
+	}
+	if proofStatus == "approved" {
+		updates["proof_auditor_id"], updates["proof_audit_time"] = a.AuditorID, a.AuditTime
+	}
+	if len(row.Resolved) > 0 {
+		updates["advisor_info"] = advisorsMirrorJSON(row.Resolved)
+	}
+	q := tx.Model(&models.Award{}).Where("id = ? AND source = 'supplement' AND status = ? AND update_time = ?", a.ID, a.Status, a.UpdatedAt)
+	result := applyAwardAuditUpdateScope(q, tx, scope).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errAwardSubmissionChanged
+	}
+	if len(row.Resolved) > 0 {
+		if err := saveStudentAwardAdvisors(tx, a.ID, row.Resolved); err != nil {
+			return err
+		}
+	}
+	if a.RegID != 0 {
+		if err := tx.Model(&models.Register{}).Where("id = ? AND comp_id = ? AND status IN ?", a.RegID, a.CompID, []int{1, models.RegistrationSupplementPending}).Update("status", 4).Error; err != nil {
+			return err
+		}
+	}
+	var operator models.User
+	if err := tx.Select("realname").First(&operator, scope.UserID).Error; err != nil {
+		return err
+	}
+	if err := tx.First(&a, a.ID).Error; err != nil {
+		return err
+	}
+	return tx.Create(&models.AwardChange{AwardID: a.ID, OperatorID: scope.UserID, OperatorName: operator.Realname, Before: before, After: awardEditSnapshot(a)}).Error
 }

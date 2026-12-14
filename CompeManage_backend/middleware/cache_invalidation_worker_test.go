@@ -23,12 +23,14 @@ func TestCacheOutboxRetriesFailedInvalidation(t *testing.T) {
 		mock.ExpectQuery("SELECT .* FROM .cache_invalidation_events.*FOR UPDATE SKIP LOCKED").
 			WillReturnRows(sqlmock.NewRows([]string{"id", "namespace"}).AddRow(1, NoticeListCache))
 	}
-	expectEvent()
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM .cache_invalidation_events.*WHERE id IN .*FOR UPDATE").
+		WithArgs(uint64(1)).WillReturnRows(sqlmock.NewRows([]string{"id", "namespace"}).AddRow(1, NoticeListCache))
 	mock.ExpectRollback()
 	offline := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	require.NoError(t, offline.Close())
 	RedisClient = offline
-	require.Error(t, publishPendingCacheInvalidations(ctx, database.DB))
+	require.Error(t, publishCacheEvents(ctx, database.DB, []uint64{1}, nil))
 
 	RedisClient = client
 	expectEvent()

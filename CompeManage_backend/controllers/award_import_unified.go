@@ -320,7 +320,7 @@ func unifiedAwardGroupIndices(rows []AwardImportRow) (map[uint][]int, []uint) {
 	return groups, ids
 }
 
-func validateUnifiedAwardRows(tx *gorm.DB, rows []AwardImportRow, requireReg bool) error {
+func validateUnifiedAwardRows(tx *gorm.DB, scope *UserAccessScope, rows []AwardImportRow, requireReg bool) error {
 	for i := range rows {
 		rows[i].ProjectName = strings.TrimSpace(rows[i].ProjectName)
 		if rows[i].ProjectName == "" {
@@ -336,7 +336,7 @@ func validateUnifiedAwardRows(tx *gorm.DB, rows []AwardImportRow, requireReg boo
 		for _, index := range groups[id] {
 			input = append(input, rows[index])
 		}
-		validated, _, err := validateAwardImportBatch(tx, id, input, requireReg)
+		validated, _, err := validateAwardImportBatch(tx, scope, id, input, requireReg)
 		if err != nil {
 			return err
 		}
@@ -443,7 +443,7 @@ func handleUnifiedAwardImport(c *gin.Context, commit bool) {
 				rows[indices[i]] = row
 			}
 		}
-		if err := validateUnifiedAwardRows(tx, rows, requireRegistration); err != nil {
+		if err := validateUnifiedAwardRows(tx, scope, rows, requireRegistration); err != nil {
 			return err
 		}
 		if !commit {
@@ -469,6 +469,10 @@ func handleUnifiedAwardImport(c *gin.Context, commit bool) {
 	} else {
 		err = process(db)
 	}
+	if errors.Is(err, errAwardSubmissionChanged) {
+		awardEditConflict(c)
+		return
+	}
 	if err != nil {
 		utils.InternalServerError(c, "统一导入处理失败，本次未写入获奖记录，请重新校验后提交", err)
 		return
@@ -493,7 +497,7 @@ func handleUnifiedAwardImport(c *gin.Context, commit bool) {
 	result["import_year"] = year
 	message := "已完成赛事匹配与获奖数据校验，尚未写入"
 	if commit {
-		message = fmt.Sprintf("本次导入%d行，新增%d行，重复跳过%d行，失败%d行", len(rows), result["success_count"], result["existing_count"], result["fail_count"])
+		message = fmt.Sprintf("本次导入%d行，成功写入%d行，重复跳过%d行，失败%d行", len(rows), result["success_count"], result["existing_count"], result["fail_count"])
 	}
 	utils.SuccessWithMessage(c, message, result)
 }

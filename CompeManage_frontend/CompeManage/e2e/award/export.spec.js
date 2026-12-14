@@ -63,3 +63,24 @@ test('附件导出使用赛事年份，下载新版格式并显示后端错误',
   await page.getByRole('button', { name: '导入获奖名单', exact: true }).click()
   await expect(page).toHaveURL(/award\/import\/1$/)
 })
+
+test('院管理员可单独导出队长归属的赛事，不增加可管理赛事', async ({ page }) => {
+  await mockAwardSession(page, 'college_admin')
+  await page.route(url => url.pathname === '/api/award/list', async route => {
+    const params = new URL(route.request().url()).searchParams
+    const list = params.get('export_only') === '1' ? [{ id: 42, comp_name: '无负责人赛事' }] : []
+    await route.fulfill({ json: { code: 200, data: { list, total: list.length } } })
+  })
+  await page.route('**/api/award/export/**', route => route.fulfill({
+    contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: 'workbook',
+  }))
+  await page.goto('/#/award/list')
+  await expect(page.getByText('暂无可填报的赛事')).toBeVisible()
+  await page.locator('.export-bar .el-select').click()
+  await page.getByRole('option', { name: '无负责人赛事' }).click()
+  for (const [number, kind] of [[1, 'projects'], [2, 'students']]) {
+    const request = page.waitForRequest(url => url.url().includes('/api/award/export/' + kind))
+    await page.getByRole('button', { name: '导出附件' + number }).click()
+    expect(new URL((await request).url()).searchParams.get('comp_id')).toBe('42')
+  }
+})

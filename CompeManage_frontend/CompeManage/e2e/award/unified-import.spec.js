@@ -278,3 +278,24 @@ test('校验超时可重试，导入超时先核实获奖列表并保留名单',
   await expect(page.locator('.el-message--error')).toHaveCount(0)
   expect(submitCount).toBe(1)
 })
+
+test('从疑似重复中指定学生申报并提交合并', async ({ page }) => {
+  await mockAwardSession(page)
+  const version = '2026-12-01T10:00:00+08:00'
+  await page.route('**/api/award/import/unified**', route => {
+    const [input] = route.request().postDataJSON().rows
+    const candidate = { id: 7, project_name: '原项目', track: '旧赛道', status: 'draft', source: 'supplement', can_merge: true, update_time: version }
+    const row = { ...input, match_status: 'matched', comp_id: 2, possible_duplicates: [candidate], error: input.duplicate_decision ? '' : '发现可能重复的获奖记录' }
+    return route.fulfill({ json: { code: 200, data: { rows: [row], import_year: year } } })
+  })
+  await page.goto('/#/award/import-all')
+  await page.locator('input[type=file]').setInputFiles(spreadsheet([['程序设计竞赛']]))
+  await page.getByRole('button', { name: '查看全部明细' }).click()
+  await page.getByText('请选择处理方式', { exact: true }).click()
+  await page.getByRole('option', { name: '合并并更新申报 #7' }).click()
+  await expect(page.getByText(/保留原证明和审核进度/)).toBeVisible()
+  await page.getByRole('button', { name: '完成编辑' }).click()
+  const request = page.waitForRequest('**/api/award/import/unified')
+  await page.getByRole('button', { name: /含合并 1 行/ }).click()
+  expect((await request).postDataJSON().rows[0]).toMatchObject({ duplicate_decision: 'merge', duplicate_award_ids: [7], merge_award_id: 7, merge_version: version })
+})

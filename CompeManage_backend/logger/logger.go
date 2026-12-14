@@ -69,9 +69,14 @@ func SetupLogger() {
 		Compress:   cfg.Compress,
 	}
 	asyncFileWriter := NewAsyncWriter(lumberjackLogger, 10000)
-	multiWriter := io.MultiWriter(os.Stdout, asyncFileWriter)
-	handler := slog.NewJSONHandler(multiWriter, &slog.HandlerOptions{Level: level, AddSource: cfg.ShowLine})
-	slog.SetDefault(slog.New(handler))
+	opts := &slog.HandlerOptions{Level: level, AddSource: cfg.ShowLine}
+	file := slog.NewJSONHandler(asyncFileWriter, opts)
+	var console slog.Handler = slog.NewJSONHandler(os.Stdout, opts)
+	if config.GetEnvironment() == "dev" {
+		console = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level})
+	}
+	slog.SetDefault(slog.New(slog.NewMultiHandler(console, file)))
+
 }
 
 // Info 封装，支持更强的语义
