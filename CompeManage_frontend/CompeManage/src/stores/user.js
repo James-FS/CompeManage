@@ -1,11 +1,16 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { api } from '@/api'
 import { checkSessionStorage, hasStoredSession } from '@/utils/sessionCredentials'
 
 export const useUserStore = defineStore('user', () => {
     // 用户信息
     const role = ref('')
+    // 运维复用校级菜单和业务范围，保留真实角色用于专属页面。
+    const accessRole = computed({
+        get: () => role.value === 'operations' ? 'school_admin' : role.value,
+        set: value => { role.value = value },
+    })
     const token = ref('')
     const userInfo = ref(JSON.parse(localStorage.getItem('userInfo') || '{}'))
     const reviewerAccess = ref(false)
@@ -173,11 +178,12 @@ export const useUserStore = defineStore('user', () => {
         if (!allowedRoles || allowedRoles.length === 0) {
             return true
         }
-        return allowedRoles.includes(role.value)
+        return allowedRoles.includes(role.value) || allowedRoles.includes(accessRole.value)
     }
 
     return {
-        role,
+        role: accessRole,
+        actualRole: role,
         token,
         userInfo,
         reviewerAccess,

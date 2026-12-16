@@ -50,6 +50,11 @@ func SetupRoutes(r *gin.Engine) {
 		apiGroup.GET("/department/list", controllers.GetDepartmentList)
 	}
 
+	feedback := r.Group("/api/feedback", middleware.RequestID(), middleware.AuthRequired())
+	feedback.POST("", controllers.CreateFeedback)
+	feedback.GET("", middleware.RequireRole("school_admin"), controllers.ListFeedback)
+	feedback.PUT("/:id", middleware.RequireRole("operations"), controllers.HandleFeedback)
+
 	notice := r.Group("/api/notice", middleware.AuthRequired())
 	{
 		notice.GET("/list",

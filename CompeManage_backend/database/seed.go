@@ -351,9 +351,36 @@ func InitData() error {
 					}
 				}
 				seed.applyCollegeAdvisorDefaults()
+				seed.ensureOperationsRole()
 			})
 		})
 	})
+}
+
+// Copy existing grants once. Later starts preserve deliberate permission changes.
+func (seed *permissionSeed) ensureOperationsRole() {
+	if seed.err != nil {
+		return
+	}
+	school := seed.roles["school_admin"]
+	if school == 0 {
+		seed.err = fmt.Errorf("缺少校级管理员角色")
+		return
+	}
+	id, exists := seed.roles["operations"]
+	if !exists {
+		role := models.Role{RoleCode: "operations", RoleName: "运维", Description: "校级管理及系统反馈处理"}
+		if seed.err = seed.db.Create(&role).Error; seed.err != nil {
+			return
+		}
+		id = role.ID
+		seed.roles[role.RoleCode] = id
+	}
+	for link := range seed.granted {
+		if link.RoleID == school && (!exists || seed.newPermissions[link.PermissionID]) {
+			seed.grant(id, link.PermissionID)
+		}
+	}
 }
 
 func seedFreshDatabase(tx *gorm.DB) error {

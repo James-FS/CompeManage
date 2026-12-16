@@ -1,6 +1,8 @@
 {
   "maxSizeMb": 30,
   "extensionGroups": {
+    "images": [".jpg", ".jpeg", ".png", ".webp"],
+    "feedbackFiles": [".jpg", ".jpeg", ".png", ".webp", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip", ".rar", ".ppt", ".pptx", ".txt"],
     "general": [".jpg", ".jpeg", ".png", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip", ".rar", ".ppt", ".pptx"],
     "office": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv"],
     "registration": [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".zip"],
@@ -8,6 +10,7 @@
     "awardProof": [".jpg", ".jpeg", ".png", ".pdf", ".doc", ".docx"]
   },
   "businessTypes": {
+    "feedback": "feedbackFiles",
     "notice": "general",
     "notice_attachment": "general",
     "reg_attachment": "registration",

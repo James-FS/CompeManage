@@ -135,6 +135,7 @@ const removeExpert = (id) => {
 
 const expertRoleLabels = {
   school_admin: '校级管理员',
+  operations: '运维',
   college_admin: '院级管理员',
   competition_manager: '赛事负责人',
   teacher: '老师',
@@ -143,6 +144,7 @@ const expertRoleLabels = {
 
 const expertRoleType = (roleCode) => ({
   school_admin: 'danger',
+  operations: 'danger',
   college_admin: 'success',
   competition_manager: 'warning',
   expert: 'primary',

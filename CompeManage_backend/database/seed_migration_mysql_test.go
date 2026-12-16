@@ -83,7 +83,7 @@ func TestInitDataMySQL_FreshSeedThenIdempotent(t *testing.T) {
 
 	var roleCount int64
 	db.Model(&models.Role{}).Count(&roleCount)
-	require.EqualValues(t, 7, roleCount)
+	require.EqualValues(t, 8, roleCount)
 
 	var permCount int64
 	db.Model(&models.Permission{}).Count(&permCount)
@@ -114,6 +114,19 @@ func TestInitDataMySQL_FreshSeedThenIdempotent(t *testing.T) {
 	var granted int64
 	db.Table("role_permissions").Where("role_id = ?", schoolAdmin.ID).Count(&granted)
 	require.Greater(t, granted, int64(5))
+	grants := func(code string) []uint {
+		var ids []uint
+		require.NoError(t, db.Table("role_permissions").Joins("JOIN roles ON roles.id=role_permissions.role_id").Where("roles.role_code=?", code).Order("permission_id").Pluck("permission_id", &ids).Error)
+		return ids
+	}
+	require.Equal(t, grants("school_admin"), grants("operations"))
+	var ops models.Role
+	require.NoError(t, db.Where("role_code = ?", "operations").First(&ops).Error)
+	original := grants("school_admin")
+	require.NoError(t, db.Where("role_id = ? AND permission_id = ?", ops.ID, original[0]).Delete(&models.RolePermission{}).Error)
+	require.NoError(t, InitData())
+	require.Equal(t, original[1:], grants("operations"))
+	require.Equal(t, original, grants("school_admin"))
 
 	deletedStudent := models.User{Username: "900006", Realname: "历史测试账号", IdentityType: "student"}
 	require.NoError(t, db.Create(&deletedStudent).Error)
@@ -310,7 +323,7 @@ func TestInitDataMySQL_ConcurrentAndRollback(t *testing.T) {
 	require.NoError(t, first)
 	require.NoError(t, second)
 	require.NoError(t, db.Table("roles").Count(&n).Error)
-	require.EqualValues(t, 7, n)
+	require.EqualValues(t, 8, n)
 	require.NoError(t, db.Exec("RENAME TABLE role_permissions TO missing_grants").Error)
 	require.ErrorContains(t, InitData(), "role_permissions")
 }

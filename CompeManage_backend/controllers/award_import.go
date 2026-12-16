@@ -204,7 +204,7 @@ func awardAdvisorCandidates(tx *gorm.DB) *gorm.DB {
 			EXISTS (
 				SELECT 1 FROM user_roles ur
 				JOIN roles r ON r.id = ur.role_id AND r.delete_time IS NULL
-				WHERE ur.user_id = users.id AND r.role_code IN ('teacher', 'competition_manager', 'expert', 'college_admin', 'school_admin')
+				WHERE ur.user_id = users.id AND r.role_code IN ('teacher', 'competition_manager', 'expert', 'college_admin', 'school_admin', 'operations')
 			)
 			OR NOT EXISTS (
 				SELECT 1 FROM user_roles ur
@@ -215,7 +215,7 @@ func awardAdvisorCandidates(tx *gorm.DB) *gorm.DB {
 		Where(`(users.identity_type = 'staff' OR EXISTS (
 			SELECT 1 FROM user_roles ur
 			JOIN roles r ON r.id = ur.role_id AND r.delete_time IS NULL
-			WHERE ur.user_id = users.id AND r.role_code IN ('teacher', 'competition_manager', 'expert', 'college_admin', 'school_admin')
+			WHERE ur.user_id = users.id AND r.role_code IN ('teacher', 'competition_manager', 'expert', 'college_admin', 'school_admin', 'operations')
 		))`)
 }
 

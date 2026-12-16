@@ -53,7 +53,7 @@ func BackfillAwardAdvisors(db *gorm.DB) error {
 					seen[username] = true
 					var user models.User
 					err := tx.Where("username = ? AND identity_type = 'staff'", username).
-						Where(`NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.delete_time IS NULL WHERE ur.user_id = users.id AND r.role_code IN ('school_admin', 'college_admin', 'expert', 'guest'))`).First(&user).Error
+						Where(`NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.delete_time IS NULL WHERE ur.user_id = users.id AND r.role_code IN ('school_admin', 'operations', 'college_admin', 'expert', 'guest'))`).First(&user).Error
 					if errors.Is(err, gorm.ErrRecordNotFound) {
 						continue
 					}

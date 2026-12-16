@@ -137,7 +137,7 @@ func GetCompetitionList(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	role := c.GetString("role_code")
+	role := models.AccessRole(c.GetString("role_code"))
 	var cache middleware.CacheRead
 	if role != "school_admin" && role != "college_admin" && role != "competition_manager" {
 		identity := "public"
@@ -241,7 +241,7 @@ func competitionDirectoryQuery(c *gin.Context, req CompListReq) (*gorm.DB, bool)
 
 	// 2026-11-26 修复：赛事负责人只看自己负责的赛事（之前不传 is_my 会看到全部）。
 	// 非校级管理员一律按 scope 过滤：college_admin 看本单位，competition_manager 看自己负责的。
-	role := c.GetString("role_code")
+	role := models.AccessRole(c.GetString("role_code"))
 	if req.IsMy || role == "college_admin" || role == "competition_manager" {
 		scope, ok := requireUserAccessScope(c)
 		if !ok {
@@ -446,7 +446,7 @@ func BatchImportCompetition(c *gin.Context) {
 		utils.BadRequest(c, "参数错误")
 		return
 	}
-	if req.AllowIncomplete && c.GetString("role_code") != "school_admin" {
+	if req.AllowIncomplete && models.AccessRole(c.GetString("role_code")) != "school_admin" {
 		utils.Forbidden(c, "仅校级管理员可以导入待补全赛事")
 		return
 	}

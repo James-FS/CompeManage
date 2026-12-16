@@ -1,6 +1,8 @@
 <script setup>
 import Sidebar from '@/components/Sidebar.vue'
 import Header from '@/components/Header.vue'
+import FeedbackWidget from '@/components/FeedbackWidget.vue'
+import { ChatDotSquare } from '@element-plus/icons-vue'
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
@@ -22,6 +24,12 @@ const allMenus = [
     title: '首页',
     icon: House,
     roles: ['school_admin', 'college_admin', 'competition_manager', 'student', 'teacher', 'expert'],
+  },
+  {
+    path: '/feedback/manage',
+    title: '反馈处理',
+    icon: ChatDotSquare,
+    roles: ['operations'],
   },
   {
     path: '/competition',
@@ -145,6 +153,12 @@ const allMenus = [
     ]
   },
   {
+    path: '/feedback',
+    title: '系统反馈',
+    icon: ChatDotSquare,
+    roles: ['school_admin'],
+  },
+  {
     path: '/permission',
     title: '权限管理',
     icon: Key,
@@ -179,7 +193,8 @@ const filterMenus = (menus, userRoles, reviewerAccess) => {
       return false
     }
     // 检查是否有权限字段,没有则默认显示
-    if (item.roles && !item.roles.includes(userRoles)) {
+    if (item.path === '/feedback' && userStore.actualRole === 'operations') return false
+    if (item.roles && !item.roles.includes(userRoles) && !item.roles.includes(userStore.actualRole)) {
       return false
     }
     // 如果有子菜单，递归过滤子菜单
@@ -304,6 +319,7 @@ const getBreadcrumbTitle = (item) => {
       <main class="content">
         <router-view />
       </main>
+      <FeedbackWidget :key="userStore.userInfo?.id" />
     </div>
   </div>
 </template>

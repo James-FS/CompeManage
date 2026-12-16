@@ -5,7 +5,7 @@ const { maxSizeMb, extensionGroups, businessTypes } = uploadPolicy
 export const fileUploadPolicies = Object.fromEntries(
   Object.entries(businessTypes).map(([businessType, group]) => {
     const extensions = extensionGroups[group]
-    const maxFiles = { competition_work: 10, award_proof: 1 }[businessType] ?? 5
+    const maxFiles = { competition_work: 10, award_proof: 1, feedback: 10 }[businessType] ?? 5
     return [businessType, {
       accept: extensions.join(','),
       maxSizeMb,

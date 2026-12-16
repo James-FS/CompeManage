@@ -122,7 +122,7 @@ func TestAssignUserRole_PreventsSelfDemotion(t *testing.T) {
 	status, body := buildAssignRoleContext(t, "1", &operatorID, AssignUserRoleReq{RoleID: 3})
 
 	assert.Equal(t, http.StatusBadRequest, status)
-	assert.Contains(t, body, "不能修改自己的校级管理员角色")
+	assert.Contains(t, body, "不能修改自己的管理员角色")
 }
 
 func TestAssignUserRole_CollegeAdminRequiresManagedCollege(t *testing.T) {
