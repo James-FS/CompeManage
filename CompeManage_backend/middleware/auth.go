@@ -161,7 +161,8 @@ func RequireRole(roleCode string) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if c.GetString("role_code") != roleCode {
+		actual := c.GetString("role_code")
+		if actual != roleCode && models.AccessRole(actual) != roleCode {
 			utils.Forbidden(c, "当前角色无权访问该功能")
 			c.Abort()
 			return

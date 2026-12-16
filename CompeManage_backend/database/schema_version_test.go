@@ -16,6 +16,8 @@ import (
 
 // 只追加新版本，已发布版本的建表摘要不能覆盖。
 var schemaDigests = map[int]string{
+	3: "431b98e193d218cc9cb9b5e32d56d9374fc2c3db705fae2185c006325f3a735a",
+	2: "8eaa8422651765f07333b0eb3f86a077c573fc00d2d0981f32d5f7a8b349b389",
 	1: "3f6b8fa174ae0b2464964ad590c0356469c3b5c6cd304dc9a110c51f936a2845",
 }
 

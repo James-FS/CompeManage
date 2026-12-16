@@ -15,6 +15,18 @@ const routes = [
     component: MainLayout,
     children: [
       {
+        path: 'feedback/manage',
+        name: 'FeedbackManage',
+        component: () => import('@/views/FeedbackList.vue'),
+        meta: { title: '反馈处理', roles: ['operations'] },
+      },
+      {
+        path: 'feedback',
+        name: 'FeedbackList',
+        component: () => import('@/views/FeedbackList.vue'),
+        meta: { title: '系统反馈', roles: ['school_admin'] },
+      },
+      {
         path: 'home',
         name: 'Home',
         component: () => import('@/views/home.vue'),
@@ -582,7 +594,7 @@ router.beforeEach(async (to, from, next) => {
   // 检查角色权限
   const allowedRoles = to.meta.roles
   if (allowedRoles) {
-    const allowed = allowedRoles.includes(userStore.role)
+    const allowed = userStore.hasPermission(allowedRoles)
       && (!to.meta.reviewerTaskRequired || await userStore.refreshReviewerAccess())
     if (allowed) {
       next()
@@ -594,7 +606,7 @@ router.beforeEach(async (to, from, next) => {
         return
       }
       const previousRoles = from.meta.roles
-      next(from.path === '/' || (previousRoles && !previousRoles.includes(userStore.role)) ? '/home' : from.path)
+      next(from.path === '/' || (previousRoles && !userStore.hasPermission(previousRoles)) ? '/home' : from.path)
     }
   } else {
     // 没有设置roles，默认允许访问

@@ -33,6 +33,7 @@ const filters = reactive({
 
 const roleOrder = [
   'school_admin',
+  'operations',
   'college_admin',
   'competition_manager',
   'teacher',
@@ -72,6 +73,7 @@ function identityLabel(value) {
 function roleTagType(roleCode) {
   const map = {
     school_admin: 'danger',
+    operations: 'danger',
     college_admin: 'warning',
     competition_manager: 'primary',
     teacher: 'success',
@@ -338,7 +340,7 @@ onBeforeUnmount(() => {
         <template v-else>
           <el-alert
             v-if="isSelf"
-            title="为防止系统锁死，不能修改当前登录校管理员自己的角色"
+            title="不能修改当前登录账号的角色，请联系其他管理员"
             type="warning"
             show-icon
             :closable="false"

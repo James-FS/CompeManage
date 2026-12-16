@@ -42,7 +42,7 @@ func GetUserAccessScope(ctx context.Context, userID uint) (*UserAccessScope, err
 	}
 	return &UserAccessScope{
 		UserID:           userID,
-		RoleCode:         results[0].RoleCode,
+		RoleCode:         models.AccessRole(results[0].RoleCode),
 		ManagedCollegeID: results[0].ManagedCollegeID,
 	}, nil
 }
@@ -61,7 +61,7 @@ func requireUserAccessScope(c *gin.Context) (*UserAccessScope, bool) {
 			if managedVal, hasManaged := c.Get("managed_college_id"); hasManaged {
 				managedCollegeID, _ = managedVal.(*uint)
 			}
-			scope := &UserAccessScope{UserID: userID, RoleCode: roleCode, ManagedCollegeID: managedCollegeID}
+			scope := &UserAccessScope{UserID: userID, RoleCode: models.AccessRole(roleCode), ManagedCollegeID: managedCollegeID}
 			if scope.IsCollegeAdmin() && scope.ManagedCollegeID == nil {
 				utils.Forbidden(c, "院级管理员尚未配置管理学院，请联系校管理员")
 				return nil, false
@@ -166,7 +166,7 @@ var errInvalidProjectSource = errors.New("当前账号未配置有效的项目�
 func projectOriginForRequest(c *gin.Context, tx *gorm.DB) (models.ProjectOrigin, uint, error) {
 	uid, _ := c.Get("user_id")
 	userID, _ := uid.(uint)
-	role := c.GetString("role_code")
+	role := models.AccessRole(c.GetString("role_code"))
 	if role == "" {
 		// Controller tests can call handlers without AuthRequired.
 		return models.ProjectOrigin{}, userID, nil

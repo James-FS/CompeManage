@@ -12,3 +12,11 @@ type Role struct {
 	Permissions []*Permission `gorm:"many2many:role_permissions;" json:"permissions"`
 	BaseModel
 }
+
+// AccessRole maps data scopes only. Role identity and permission links stay independent.
+func AccessRole(code string) string {
+	if code == "operations" {
+		return "school_admin"
+	}
+	return code
+}

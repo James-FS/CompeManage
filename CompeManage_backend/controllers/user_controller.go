@@ -172,7 +172,7 @@ type roleAssignmentBusinessError struct {
 
 func (e *roleAssignmentBusinessError) Error() string { return e.message }
 
-var errDeleteUserForbidden = errors.New("仅有效的校级管理员可以删除用户")
+var errDeleteUserForbidden = errors.New("当前账号无权删除该用户，请确认管理员权限并至少保留一名校级管理员")
 
 func DeleteUser(c *gin.Context) {
 	targetID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize)
@@ -208,6 +208,23 @@ func DeleteUser(c *gin.Context) {
 		if err := activeRoleMembers(tx, schoolRole.ID).Where("user_roles.user_id = ?", operatorID).
 			Count(&activeOperator).Error; err != nil {
 			return err
+		}
+		if activeOperator == 0 && c.GetString("role_code") == "operations" {
+			var ops models.Role
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("role_code = ?", "operations").First(&ops).Error; err != nil {
+				return err
+			}
+			if err := activeRoleMembers(tx, ops.ID).Where("user_roles.user_id = ?", operatorID).Count(&activeOperator).Error; err != nil {
+				return err
+			}
+			// 运维不能删除最后一个有效校管理员。
+			var schoolMembers int64
+			if err := activeRoleMembers(tx, schoolRole.ID).Where("user_roles.user_id <> ?", targetUserID).Count(&schoolMembers).Error; err != nil {
+				return err
+			}
+			if schoolMembers == 0 {
+				return errDeleteUserForbidden
+			}
 		}
 		if activeOperator != 1 {
 			return errDeleteUserForbidden
@@ -322,8 +339,8 @@ func AssignUserRole(c *gin.Context) {
 			return &roleAssignmentBusinessError{status: http.StatusBadRequest, message: "非院级管理员不能设置管理学院"}
 		}
 
-		if targetUserID == operatorID && targetRole.RoleCode != "school_admin" {
-			return &roleAssignmentBusinessError{status: http.StatusBadRequest, message: "不能修改自己的校级管理员角色"}
+		if targetUserID == operatorID && oldRoleID != nil && targetRole.ID != *oldRoleID {
+			return &roleAssignmentBusinessError{status: http.StatusBadRequest, message: "不能修改自己的管理员角色"}
 		}
 
 		if oldRoleID != nil && *oldRoleID == schoolAdminRole.ID && targetRole.ID != schoolAdminRole.ID {

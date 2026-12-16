@@ -25,7 +25,7 @@ async function refreshSession() {
   const route = router.currentRoute.value
   if (!user.token) {
     await router.replace('/login')
-  } else if (route.meta.roles && !route.meta.roles.includes(user.role)) {
+  } else if (route.meta.roles && !user.hasPermission(route.meta.roles)) {
     await router.replace('/home')
   }
 }

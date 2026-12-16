@@ -70,6 +70,7 @@ func attachmentURLs(value string) []string {
 }
 
 var uploadDirs = map[string]string{
+	"feedback":           "static/feedback",
 	"notice":             "static/notices",
 	"notice_attachment":  "static/notices", // Legacy alias used by older notice upload forms.
 	"reg_attachment":     "static/reg_attachments",
@@ -82,6 +83,7 @@ var uploadDirs = map[string]string{
 }
 
 var knownMimeTypes = map[string]string{
+	".webp": "image/webp",
 	".jpg":  "image/jpeg",
 	".jpeg": "image/jpeg",
 	".png":  "image/png",
@@ -139,8 +141,8 @@ func calcUploadFileHash(file *multipart.FileHeader, bizType string, uploaderID u
 	}
 	defer src.Close()
 	digest := md5.New()
-	if bizType == "award_cert" || bizType == "award_proof" {
-		// Award proof uploads belong to the account that supplied the file.
+	if bizType == "award_cert" || bizType == "award_proof" || bizType == "feedback" {
+		// Keep private uploads scoped to their uploader.
 		digest = sha256.New()
 		fmt.Fprintf(digest, "%d:", uploaderID)
 	}
@@ -187,6 +189,10 @@ func UploadFile(c *gin.Context) {
 
 	uploaderID, _ := c.Get("user_id")
 	uid, _ := uploaderID.(uint)
+	if bizType == "feedback" && slices.Contains(uploadPolicy.ExtensionGroups["images"], ext) && !validFeedbackImage(file, ext) {
+		utils.BadRequest(c, "图片内容与格式不符，请重新选择 JPG、PNG 或 WebP 图片")
+		return
+	}
 	fileHash, err := calcUploadFileHash(file, bizType, uid)
 	if err != nil {
 		utils.InternalServerError(c, "文件校验失败", err)
@@ -394,6 +400,11 @@ func deleteUnlinkedFile(ctx context.Context, uid uint, hash, fileType string) (b
 func fileRecordIsReferenced(tx *gorm.DB, record models.FileRecord) bool {
 	pattern := "%" + record.FileHash + "%"
 	url := buildDownloadURL(record.BizType, record.FileHash, record.OriginalName)
+	if record.BizType == "feedback" {
+		var count int64
+		err := tx.Model(&models.Feedback{}).Where("JSON_CONTAINS(images, JSON_QUOTE(?))", url).Count(&count).Error
+		return err != nil || count > 0
+	}
 	checks := []struct {
 		model interface{}
 		query string
@@ -430,6 +441,9 @@ func canAccessFile(ctx context.Context, c *gin.Context, fileType string, record 
 		return true
 	}
 
+	if fileType == "feedback" {
+		return models.AccessRole(c.GetString("role_code")) == "school_admin"
+	}
 	// 校管理员可访问全部受控文件；院管理员仅可访问管理学院赛事文件。
 	scope, err := GetUserAccessScope(ctx, uid)
 	if err == nil {

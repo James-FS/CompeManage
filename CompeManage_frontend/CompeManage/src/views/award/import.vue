@@ -276,6 +276,7 @@ const advisorRoleLabels = {
   expert: '专家',
   college_admin: '院负责人',
   school_admin: '校负责人',
+  operations: '运维',
 }
 const splitAdvisorUsernames = value => String(value || '').split(/[\s,，、;；|]+/).filter(Boolean)
 const selectedAdvisorsForRow = row => splitAdvisorUsernames(row.advisor_usernames).map(username => ({

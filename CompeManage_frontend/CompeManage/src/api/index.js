@@ -2,6 +2,9 @@ import { get, post, put, del } from '@/utils/request'
 import { downloadFile, openAttachment } from '@/utils/fileDownload'
 
 export const api = {
+  submitFeedback: data => post('/api/feedback', data, { handleErrorLocally: true }),
+  handleFeedback: (id, data) => put(`/api/feedback/${id}`, data, { handleErrorLocally: true }),
+  listFeedback: (page, status) => get('/api/feedback', { page, status }, { handleErrorLocally: true }),
   // 健康检查
   health: () => get('/health'),
   getAdvisorAwards: (params) => get('/api/award/advisor/list', params),

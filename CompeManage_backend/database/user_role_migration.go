@@ -435,7 +435,7 @@ func chooseMigrationRole(links []models.UserRole, rolesByID map[uint]models.Role
 	}
 
 	switch best.RoleCode {
-	case "school_admin":
+	case "school_admin", "operations":
 		best.Reason = "保留校级管理员角色"
 	case "college_admin":
 		best.Reason = "保留院级管理员角色"
@@ -465,7 +465,7 @@ func chooseMigrationRole(links []models.UserRole, rolesByID map[uint]models.Role
 
 func migrationRoleScore(roleCode, identityType string, managesCompetition bool) int {
 	switch roleCode {
-	case "school_admin":
+	case "school_admin", "operations":
 		return 10
 	case "college_admin":
 		return 20
