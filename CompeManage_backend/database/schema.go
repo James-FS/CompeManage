@@ -11,7 +11,7 @@ import (
 )
 
 // SchemaVersion 在模型表、列、索引或约束发生变化时递增。
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 func migrateSchema(db *gorm.DB, force bool) error {
 	// MySQL 命名锁和外键检查均属于会话，DDL 会隐式提交事务。

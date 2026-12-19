@@ -24,10 +24,11 @@ import (
 )
 
 // Build the frontend first and supply a local MySQL DSN without a database name.
-func TestFeedbackBrowserMySQL(t *testing.T) {
-	dsn := os.Getenv("COMPE_FEEDBACK_MYSQL_DSN")
+func runBrowserMySQL(t *testing.T, env, script string) *gorm.DB {
+	t.Helper()
+	dsn := os.Getenv(env + "_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("requires COMPE_FEEDBACK_MYSQL_DSN and Playwright Chromium")
+		t.Skip("requires " + env + "_MYSQL_DSN and Playwright Chromium")
 	}
 	cfg, err := driver.ParseDSN(dsn)
 	require.NoError(t, err)
@@ -52,6 +53,7 @@ func TestFeedbackBrowserMySQL(t *testing.T) {
 	database.DB = db
 	defer func() { database.DB = old }()
 	require.NoError(t, db.AutoMigrate(&models.Permission{}, &models.Role{}, &models.UserRole{}, &models.RolePermission{}, &models.User{}, &models.Feedback{}, &models.FileRecord{}, &models.College{}, &models.ReviewTask{}))
+	require.NoError(t, db.AutoMigrate(&models.SubmissionWindow{}))
 	frontend, err := filepath.Abs("../../CompeManage_frontend/CompeManage")
 	require.NoError(t, err)
 	t.Chdir(t.TempDir())
@@ -85,12 +87,21 @@ func TestFeedbackBrowserMySQL(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "e2e/misc/feedback-live.mjs")
+	cmd := exec.CommandContext(ctx, "node", script)
 	cmd.Dir = frontend
-	cmd.Env = append(os.Environ(), "COMPE_FEEDBACK_FIXTURE="+string(fixture), "NO_PROXY=127.0.0.1,localhost")
+	cmd.Env = append(os.Environ(), env+"_FIXTURE="+string(fixture), "NO_PROXY=127.0.0.1,localhost")
 	output, err := cmd.CombinedOutput()
 	t.Log(string(output))
 	require.NoError(t, err)
+	return db
+}
+
+func TestAwardWindowBrowserMySQL(t *testing.T) {
+	runBrowserMySQL(t, "COMPE_WINDOW", "e2e/award/window-live.mjs")
+}
+
+func TestFeedbackBrowserMySQL(t *testing.T) {
+	db := runBrowserMySQL(t, "COMPE_FEEDBACK", "e2e/misc/feedback-live.mjs")
 	var rows []models.Feedback
 	require.NoError(t, db.Order("id").Find(&rows).Error)
 	require.Len(t, rows, 2)

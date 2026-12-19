@@ -1,4 +1,6 @@
 <script setup>
+import SubmissionWindowNotice from '@/components/SubmissionWindowNotice.vue'
+import { awardWindowEndpoint, useSubmissionWindow } from '@/components/submissionWindow'
 import { awardCategories, awardLevelOptions, storedAwardLevel } from '@/config/awardOptions'
 import { reactive, ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
@@ -14,6 +16,7 @@ import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 import { studentSubmissionError } from './studentSubmissionError'
 
 const router = useRouter()
+const { state: windowState, period, allowed: canDeclare, refresh: refreshWindow } = useSubmissionWindow(awardWindowEndpoint)
 const route = useRoute()
 const formRef = ref(null)
 const isSubmitting = ref(false)
@@ -297,7 +300,7 @@ const copyRequestID = async () => {
 }
 
 const handleSubmit = async () => {
-  if (!formRef.value || isSubmitting.value || submissionComplete.value) return
+  if (!canDeclare.value || !formRef.value || isSubmitting.value || submissionComplete.value) return
   submitIssue.value = null
   copyFeedback.value = ''
   if (certificateUploading.value) return showSubmissionIssue('请等待证明文件上传完成')
@@ -394,7 +397,11 @@ const handleSubmit = async () => {
           submitIssue.value = studentSubmissionError()
         }
       } catch (error) {
-        if (error?.code !== 'ERR_CANCELED') submitIssue.value = studentSubmissionError(error ?? {})
+        const failure = error?.response?.data
+        if (failure?.error_type?.startsWith('award_window_')) {
+          ElMessage.warning(failure.message)
+          await refreshWindow()
+        } else if (error?.code !== 'ERR_CANCELED') submitIssue.value = studentSubmissionError(error ?? {})
       } finally {
         isSubmitting.value = false
       }
@@ -494,6 +501,7 @@ onMounted(async () => {
 
       <div class="paper-body">
         
+        <SubmissionWindowNotice :state="windowState" :period="period" @retry="refreshWindow" />
         <div class="info-alert">
           <div class="alert-icon"><el-icon><InfoFilled /></el-icon></div>
           <div class="alert-content">
@@ -735,7 +743,7 @@ onMounted(async () => {
                 :auto-upload="true"
                 variant="button"
                 :button-text="certFiles.length ? '添加证明材料' : '上传证明材料'"
-                :disabled="isSubmitting || certificateUploading"
+                :disabled="!canDeclare || isSubmitting || certificateUploading"
                 @success="handleCertificateUploaded"
                 @preview="downloadCertificate"
               />
@@ -756,8 +764,8 @@ onMounted(async () => {
           <!-- 提交按钮 -->
           <div class="form-footer">
             <el-button @click="goBack" class="btn-cancel">取消申报</el-button>
-            <el-button type="primary" :loading="isSubmitting" :disabled="certificateUploading || submissionComplete" @click="handleSubmit" class="btn-submit">
-              确认提交
+            <el-button type="primary" :loading="isSubmitting" :disabled="!canDeclare || certificateUploading || submissionComplete" @click="handleSubmit" class="btn-submit">
+              {{ windowState === 'closed' ? '申报已截止' : windowState === 'upcoming' ? '申报尚未开放' : '确认提交' }}
             </el-button>
           </div>
 
