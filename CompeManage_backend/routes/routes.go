@@ -281,7 +281,9 @@ func SetupRoutes(r *gin.Engine) {
 		award.GET("/student/my-awards",
 			middleware.RequirePermission("award:student:my-list"),
 			controllers.GetStudentMyAwardList)
-		award.POST("/student/supplement", controllers.SubmitStudentAwardSupplement)
+		award.GET("/student/window", controllers.GetAwardWindow)
+		award.PUT("/student/window", controllers.SetAwardWindow)
+		award.POST("/student/supplement", controllers.RequireAwardWindow, controllers.SubmitStudentAwardSupplement)
 		award.PUT("/student/:id/proofs", middleware.RequirePermission("award:student:supplement"), controllers.UpdateStudentAwardProofs)
 		award.PUT("/audit/:id/proofs", middleware.RequirePermission("award:audit"), controllers.AuditAwardProofs)
 		award.PUT("/student/:id/withdraw", middleware.RequirePermission("award:student:supplement"), controllers.WithdrawStudentAward)

@@ -1,5 +1,5 @@
 # 构建阶段
-FROM golang:1.26.11-alpine AS builder
+FROM golang:1.26.12-alpine AS builder
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ FROM alpine:latest
 WORKDIR /app
 
 # 安装运行时依赖
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache --upgrade busybox busybox-binsh ssl_client ca-certificates tzdata
 
 # 从构建阶段复制二进制文件
 COPY --from=builder /app/main .

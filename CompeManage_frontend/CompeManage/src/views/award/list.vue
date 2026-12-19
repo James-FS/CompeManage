@@ -1,4 +1,6 @@
 <script setup>
+import SubmissionWindowSettings from '@/components/SubmissionWindowSettings.vue'
+import { awardWindowEndpoint } from '@/components/submissionWindow'
 import { ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Download, Upload, Trophy, Calendar, User, Setting, Search, Refresh } from '@element-plus/icons-vue'
@@ -229,6 +231,9 @@ onMounted(fetchList)
       </el-button>
       <span v-if="userStore.role === 'school_admin'" class="settings-entry">
         <el-divider direction="vertical" />
+        <SubmissionWindowSettings v-if="userStore.actualRole === 'school_admin'" :endpoint="awardWindowEndpoint" title="学生获奖申报时段">
+          <el-text type="info">设置对全校学生立即生效，截止后不能新申报或重新申报，仍可查看已有记录。</el-text>
+        </SubmissionWindowSettings>
         <el-button :icon="Setting" :disabled="settingsLoading && !importSettingsVisible" @click="openImportSettings">
           导入设置
         </el-button>
@@ -331,6 +336,7 @@ onMounted(fetchList)
 
 .export-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 16px;

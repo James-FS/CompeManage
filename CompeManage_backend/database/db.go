@@ -104,6 +104,7 @@ func schemaModels() []any {
 		&models.RegMember{},
 		&models.Notice{},
 		&models.Feedback{},
+		&models.SubmissionWindow{},
 		&models.CompDeclaration{},
 		&models.Award{},
 		&models.AwardMember{},

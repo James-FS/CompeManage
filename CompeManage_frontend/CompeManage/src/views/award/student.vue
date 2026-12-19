@@ -1,4 +1,6 @@
 <script setup>
+import SubmissionWindowNotice from '@/components/SubmissionWindowNotice.vue'
+import { awardWindowEndpoint, useSubmissionWindow } from '@/components/submissionWindow'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -11,6 +13,7 @@ import { listFeedback, readRequestFailure } from '@/utils/requestFeedback'
 import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 
 const router = useRouter()
+const { state: windowState, period, allowed: canDeclare, refresh: refreshWindow } = useSubmissionWindow(awardWindowEndpoint)
 const loading = ref(false)
 const listLoaded = ref(false)
 const loadIssue = ref(null)
@@ -314,12 +317,13 @@ onMounted(() => {
         <h2 class="title">我的竞赛中心</h2>
         <!-- <span class="subtitle">My Competition Center</span> -->
       </div>
-      <el-button type="primary" @click="goDeclare" class="declare-btn">
+      <el-button type="primary" :disabled="!canDeclare" @click="goDeclare" class="declare-btn">
         <el-icon class="mr-1"><Trophy /></el-icon> 申报奖项
       </el-button>
     </div>
 
 
+    <SubmissionWindowNotice :state="windowState" :period="period" @retry="refreshWindow" />
     <el-tabs v-model="activeTab" class="custom-tabs">
       <el-tab-pane label="我的报名" name="registration">
         <div v-if="activeTab === 'registration'" v-loading="loading" class="list-wrapper">
@@ -479,14 +483,14 @@ onMounted(() => {
                 <div v-if="tab.name === 'declaration' && ((award.status === 'draft' && award.can_manage_submission) || (award.status === 'withdrawn' && award.can_resubmit))" class="award-actions">
                   <el-button v-if="award.status === 'draft'" type="danger" plain size="small" :loading="withdrawingAwardId === award.id"
                     :disabled="withdrawingAwardId !== null" @click="withdrawAward(award)">撤回申报</el-button>
-                  <el-button v-else type="primary" size="small" @click="goResubmit(award)">修改后重新提交</el-button>
+                  <el-button v-else type="primary" size="small" :disabled="!canDeclare" @click="goResubmit(award)">修改后重新提交</el-button>
                 </div>
               </div>
               <div v-if="award.proof_reject_reason" class="reject-box">证明驳回原因：{{ award.proof_reject_reason }}</div>
               <div class="reject-box" v-if="tab.name === 'declaration' && award.status === 'rejected'">
                 <span v-if="award.reject_reason">驳回原因：{{ award.reject_reason }}</span>
                 <span v-else>审核未通过</span>
-                <el-button v-if="award.can_resubmit" type="primary" size="small" class="resubmit-btn" @click="goResubmit(award)">
+                <el-button v-if="award.can_resubmit" type="primary" size="small" class="resubmit-btn" :disabled="!canDeclare" @click="goResubmit(award)">
                   重新申报
                 </el-button>
               </div>
