@@ -13,7 +13,7 @@ import { listFeedback, readRequestFailure } from '@/utils/requestFeedback'
 import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 
 const router = useRouter()
-const { state: windowState, period, allowed: canDeclare, refresh: refreshWindow } = useSubmissionWindow(awardWindowEndpoint)
+const { state: windowState, allowed: canDeclare, refresh: refreshWindow } = useSubmissionWindow(awardWindowEndpoint)
 const loading = ref(false)
 const listLoaded = ref(false)
 const loadIssue = ref(null)
@@ -149,6 +149,7 @@ const goDetail = (id) => {
 }
 
 const goDeclare = () => {
+  if (!canDeclare.value) return
   router.push('/award/student/declare')
 }
 
@@ -323,7 +324,7 @@ onMounted(() => {
     </div>
 
 
-    <SubmissionWindowNotice :state="windowState" :period="period" @retry="refreshWindow" />
+    <SubmissionWindowNotice :state="windowState" @retry="refreshWindow" />
     <el-tabs v-model="activeTab" class="custom-tabs">
       <el-tab-pane label="我的报名" name="registration">
         <div v-if="activeTab === 'registration'" v-loading="loading" class="list-wrapper">
@@ -550,7 +551,14 @@ onMounted(() => {
   .declare-btn {
     background-color: #a71d31; 
     border-color: #a71d31;
-    &:hover { background-color: #c9243f; border-color: #c9243f; }
+    &:enabled:hover { background-color: #c9243f; border-color: #c9243f; }
+
+    &:disabled {
+      background-color: var(--el-disabled-bg-color);
+      border-color: var(--el-disabled-border-color);
+      color: var(--el-disabled-text-color);
+      cursor: not-allowed;
+    }
   }
 }
 

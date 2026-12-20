@@ -7,15 +7,8 @@ type SubmissionWindow struct {
 	End      int64  `gorm:"not null" json:"end"`
 }
 
-func (w SubmissionWindow) Status(now int64) string {
-	switch {
-	case w.Business == "":
-		return "unrestricted"
-	case now < w.Start:
-		return "upcoming"
-	case now >= w.End:
-		return "closed"
-	default:
-		return "open"
-	}
+// No row means open. A zero-length interval stays closed. Preserve legacy
+// schedules until an administrator explicitly saves the switch.
+func (w SubmissionWindow) IsOpen(now int64) bool {
+	return w.Business == "" || (w.Start <= now && now < w.End)
 }

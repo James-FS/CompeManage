@@ -231,9 +231,7 @@ onMounted(fetchList)
       </el-button>
       <span v-if="userStore.role === 'school_admin'" class="settings-entry">
         <el-divider direction="vertical" />
-        <SubmissionWindowSettings v-if="userStore.actualRole === 'school_admin'" :endpoint="awardWindowEndpoint" title="学生获奖申报时段">
-          <el-text type="info">设置对全校学生立即生效，截止后不能新申报或重新申报，仍可查看已有记录。</el-text>
-        </SubmissionWindowSettings>
+        <SubmissionWindowSettings v-if="userStore.actualRole === 'school_admin'" :endpoint="awardWindowEndpoint" title="学生获奖申报设置" />
         <el-button :icon="Setting" :disabled="settingsLoading && !importSettingsVisible" @click="openImportSettings">
           导入设置
         </el-button>
