@@ -16,7 +16,7 @@ import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 import { studentSubmissionError } from './studentSubmissionError'
 
 const router = useRouter()
-const { state: windowState, period, allowed: canDeclare, refresh: refreshWindow } = useSubmissionWindow(awardWindowEndpoint)
+const { state: windowState, allowed: canDeclare, refresh: refreshWindow } = useSubmissionWindow(awardWindowEndpoint)
 const route = useRoute()
 const formRef = ref(null)
 const isSubmitting = ref(false)
@@ -501,7 +501,7 @@ onMounted(async () => {
 
       <div class="paper-body">
         
-        <SubmissionWindowNotice :state="windowState" :period="period" @retry="refreshWindow" />
+        <SubmissionWindowNotice :state="windowState" @retry="refreshWindow" />
         <div class="info-alert">
           <div class="alert-icon"><el-icon><InfoFilled /></el-icon></div>
           <div class="alert-content">
@@ -765,7 +765,7 @@ onMounted(async () => {
           <div class="form-footer">
             <el-button @click="goBack" class="btn-cancel">取消申报</el-button>
             <el-button type="primary" :loading="isSubmitting" :disabled="!canDeclare || certificateUploading || submissionComplete" @click="handleSubmit" class="btn-submit">
-              {{ windowState === 'closed' ? '申报已截止' : windowState === 'upcoming' ? '申报尚未开放' : '确认提交' }}
+              {{ windowState === 'closed' ? '申报已关闭' : '确认提交' }}
             </el-button>
           </div>
 

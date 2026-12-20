@@ -17,7 +17,7 @@ func readAwardWindow(c *gin.Context) (models.SubmissionWindow, bool) {
 	var w models.SubmissionWindow
 	err := database.DB.WithContext(c.Request.Context()).Where("business = ?", studentAwardBusiness).Limit(1).Find(&w).Error
 	if err != nil {
-		utils.InternalServerError(c, "申报时段读取失败，请稍后重试", err)
+		utils.InternalServerError(c, "申报状态读取失败，请稍后重试", err)
 		return w, false
 	}
 	return w, true
@@ -25,8 +25,7 @@ func readAwardWindow(c *gin.Context) (models.SubmissionWindow, bool) {
 
 func sendWindow(c *gin.Context, w models.SubmissionWindow) {
 	c.Header("Cache-Control", "no-store")
-	now := time.Now().Unix()
-	utils.Success(c, gin.H{"start": w.Start, "end": w.End, "now": now, "status": w.Status(now)})
+	utils.Success(c, gin.H{"open": w.IsOpen(time.Now().Unix()), "scheduled": w.End > 0})
 }
 
 func GetAwardWindow(c *gin.Context) {
@@ -36,35 +35,29 @@ func GetAwardWindow(c *gin.Context) {
 }
 
 func SetAwardWindow(c *gin.Context) {
-	// Only the actual school administrator can change this school-wide setting.
 	if c.GetString("role_code") != "school_admin" {
-		utils.Forbidden(c, "仅校级管理员可设置申报时段")
+		utils.Forbidden(c, "仅校级管理员可设置学生获奖申报开关")
 		return
 	}
 	var req struct {
-		Enabled *bool `json:"enabled" binding:"required"`
-		Start   int64 `json:"start"`
-		End     int64 `json:"end"`
+		Open *bool `json:"open" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "请检查申报时段设置")
+		utils.BadRequest(c, "请设置是否开放学生获奖申报")
 		return
 	}
 	db := database.DB.WithContext(c.Request.Context())
 	var w models.SubmissionWindow
 	var err error
-	if *req.Enabled {
-		if req.Start <= 0 || req.End <= req.Start || req.End > 253402300799 {
-			utils.BadRequest(c, "请选择有效时间，截止时间必须晚于开始时间")
-			return
-		}
-		w = models.SubmissionWindow{Business: studentAwardBusiness, Start: req.Start, End: req.End}
-		err = db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "business"}}, DoUpdates: clause.AssignmentColumns([]string{"start", "end"})}).Create(&w).Error
-	} else {
+	if *req.Open {
 		err = db.Where("business = ?", studentAwardBusiness).Delete(&models.SubmissionWindow{}).Error
+	} else {
+		// An empty interval closes submissions indefinitely, replacing any prior schedule.
+		w.Business = studentAwardBusiness
+		err = db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "business"}}, DoUpdates: clause.AssignmentColumns([]string{"start", "end"})}).Create(&w).Error
 	}
 	if err != nil {
-		utils.InternalServerError(c, "保存申报时段失败", err)
+		utils.InternalServerError(c, "保存申报设置失败", err)
 		return
 	}
 	sendWindow(c, w)
@@ -76,12 +69,8 @@ func RequireAwardWindow(c *gin.Context) {
 		c.Abort()
 		return
 	}
-	switch w.Status(time.Now().Unix()) {
-	case "upcoming":
+	if !w.IsOpen(time.Now().Unix()) {
 		c.Abort()
-		utils.ErrorWithType(c, http.StatusForbidden, "award_window_upcoming", "申报尚未开放")
-	case "closed":
-		c.Abort()
-		utils.ErrorWithType(c, http.StatusForbidden, "award_window_closed", "申报已截止")
+		utils.ErrorWithType(c, http.StatusForbidden, "award_window_closed", "学生获奖申报已关闭")
 	}
 }

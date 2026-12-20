@@ -1,60 +1,65 @@
 package controllers
 
 import (
-	"CompeManage_backend/models"
-	"fmt"
-	"github.com/stretchr/testify/require"
+	"encoding/json"
 	"testing"
 	"time"
+
+	"CompeManage_backend/models"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAwardWindowBounds(t *testing.T) {
 	w := models.SubmissionWindow{Business: studentAwardBusiness, Start: 100, End: 200}
-	for at, want := range map[int64]string{99: "upcoming", 100: "open", 199: "open", 200: "closed", 201: "closed"} {
-		require.Equal(t, want, w.Status(at))
+	for at, want := range map[int64]bool{99: false, 100: true, 199: true, 200: false, 201: false} {
+		require.Equal(t, want, w.IsOpen(at))
 	}
-	require.Equal(t, "unrestricted", models.SubmissionWindow{}.Status(200))
+	require.True(t, models.SubmissionWindow{}.IsOpen(200))
 }
 
 func TestAwardWindowMySQL(t *testing.T) {
 	db := newAwardMySQLTestDB(t)
 	require.NoError(t, db.AutoMigrate(&models.SubmissionWindow{}))
-	save := func(role string, start, end int64, want int) {
-		_, w, c := buildCompPOSTJSON(map[string]any{"enabled": true, "start": start, "end": end})
+	save := func(role string, open bool, want int) {
+		_, w, c := buildCompPOSTJSON(map[string]any{"open": open})
 		c.Set("role_code", role)
 		SetAwardWindow(c)
 		require.Equal(t, want, w.Code, w.Body.String())
 	}
-	check := func(status string, blocked bool) {
+	check := func(open, scheduled bool) {
 		_, w, c := buildCompPOSTJSON(nil)
 		GetAwardWindow(c)
-		require.Contains(t, w.Body.String(), fmt.Sprintf("\"status\":\"%s\"", status))
+		var res struct {
+			Data struct{ Open, Scheduled bool }
+		}
+		require.Equal(t, 200, w.Code)
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+		require.Equal(t, open, res.Data.Open)
+		require.Equal(t, scheduled, res.Data.Scheduled)
 		_, w, c = buildCompPOSTJSON(nil)
 		RequireAwardWindow(c)
-		require.Equal(t, blocked, c.IsAborted())
-		if blocked {
+		require.Equal(t, !open, c.IsAborted())
+		if !open {
 			require.Equal(t, 403, w.Code)
-			require.Contains(t, w.Body.String(), "award_window_"+status)
+			require.Contains(t, w.Body.String(), "award_window_closed")
 		}
 	}
-	now := time.Now().Unix()
-	check("unrestricted", false)
+	check(true, false)
 	for _, role := range []string{"student", "operations", "college_admin", "teacher", "competition_manager"} {
-		save(role, now, now+300, 403)
+		save(role, false, 403)
 	}
-	save("school_admin", now, now, 400)
-	save("school_admin", now, now-1, 400)
-	save("school_admin", now+100, now+300, 200)
-	check("upcoming", true)
-	save("school_admin", now-300, now+300, 200)
-	check("open", false)
-	save("school_admin", now-300, now-1, 200)
-	check("closed", true)
-	save("school_admin", now-300, now+600, 200)
-	check("open", false)
+	now := time.Now().Unix()
+	require.NoError(t, db.Create(&models.SubmissionWindow{Business: studentAwardBusiness, Start: now - 300, End: now + 300}).Error)
+	check(true, true)
+	save("school_admin", false, 200)
+	check(false, false)
 	_, w, c := buildCompPOSTJSON(map[string]any{"enabled": false})
 	c.Set("role_code", "school_admin")
 	SetAwardWindow(c)
-	require.Equal(t, 200, w.Code)
-	check("unrestricted", false)
+	require.Equal(t, 400, w.Code)
+	check(false, false)
+	save("school_admin", false, 200)
+	check(false, false)
+	save("school_admin", true, 200)
+	check(true, false)
 }
