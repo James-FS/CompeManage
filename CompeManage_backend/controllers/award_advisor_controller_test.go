@@ -203,7 +203,7 @@ func TestBatchAuditRejectsStaleOrIncompleteVersionsBeforeWriting(t *testing.T) {
 }
 
 func TestSingleAuditDoesNotOverwriteConcurrentAdvisorEdit(t *testing.T) {
-	for _, handler := range []gin.HandlerFunc{PassAwardAudit, RejectAwardAudit} {
+	for index, handler := range []gin.HandlerFunc{PassAwardAudit, RejectAwardAudit} {
 		original := database.DB
 		mock := setupAwardDBMock(t)
 		now := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
@@ -212,6 +212,9 @@ func TestSingleAuditDoesNotOverwriteConcurrentAdvisorEdit(t *testing.T) {
 		delete(c.Keys, "role_code")
 		mock.ExpectQuery("SELECT .* FROM `awards`").WithArgs(7, 1).WillReturnRows(sqlmock.NewRows([]string{"id", "status", "update_time"}).AddRow(7, "draft", now))
 		mock.ExpectBegin()
+		if index == 0 {
+			expectNoAwardDuplicates(mock)
+		}
 		mock.ExpectExec("UPDATE `awards`.*status = .* AND update_time =").WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectRollback()
 		handler(c)
