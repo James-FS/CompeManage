@@ -58,7 +58,7 @@ func TestAwardPartialImportMySQL(t *testing.T) {
 	comp := newComp("PARTIAL13")
 	badRows := append([]AwardImportRow(nil), rows...)
 	for i := 3; i < len(badRows); i++ {
-		badRows[i].Name = "不匹配的姓名"
+		badRows[i].StudentNumber = "无效学号"
 	}
 	result := invoke(comp.ID, users[0].ID, badRows)
 	require.Equal(t, 13, result.Total)
@@ -70,7 +70,7 @@ func TestAwardPartialImportMySQL(t *testing.T) {
 			require.Equal(t, "imported", row.ImportStatus)
 		} else {
 			require.Equal(t, "failed", row.ImportStatus)
-			require.Contains(t, row.Error, "学生姓名")
+			require.Contains(t, row.Error, "学号不存在")
 		}
 	}
 	// Re-import the original file under a different submitter: no duplicates or ownership changes.
@@ -98,7 +98,7 @@ func TestAwardPartialImportMySQL(t *testing.T) {
 	conflictComp := newComp("PARTIAL_CONFLICT")
 	conflictRows := append([]AwardImportRow(nil), rows[:3]...)
 	conflictRows[1].AwardName = "二等奖"
-	conflictRows[1].Name = "错误姓名"
+	conflictRows[1].StudentNumber = "无效学号"
 	conflictRows[2].ProjectName = "无冲突团队"
 	result = invoke(conflictComp.ID, users[0].ID, conflictRows)
 	require.Equal(t, 1, result.Success)
@@ -118,12 +118,12 @@ func TestAwardPartialImportMySQL(t *testing.T) {
 	require.Equal(t, 1, result.Existing)
 	require.Zero(t, result.Failed)
 	require.True(t, result.Rows[1].Duplicate)
-	// A student's competing claims across projects fail together, independent of row order.
+	// 同一学生在不同项目的奖项分别保留。
 	crossTeam := rows[0]
 	crossTeam.ProjectName = "另一团队"
 	result = invoke(newComp("PARTIAL_CROSS").ID, users[0].ID, []AwardImportRow{rows[0], crossTeam, rows[1]})
-	require.Equal(t, 1, result.Success)
-	require.Equal(t, 2, result.Failed)
+	require.Equal(t, 3, result.Success)
+	require.Zero(t, result.Failed)
 	// Historical team conflicts must not prevent unrelated teams from being imported.
 	existingConflict := rows[0]
 	existingConflict.AwardName = "二等奖"

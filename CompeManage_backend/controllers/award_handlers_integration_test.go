@@ -35,7 +35,7 @@ func TestAwardHandlersMySQL(t *testing.T) {
 	schoolAdmin := models.User{Username: "IS001", Realname: "集成校管", IdentityType: "staff", College: "教务处"}
 	require.NoError(t, db.Create(&schoolAdmin).Error)
 
-	schoolComp := models.CompDirectory{CompCode: "IX1", CompName: "集成校赛", CompLevel: "校级", ManagerID: teacher.ID, CollegeID: nil, Year: 2026, ProjectOrigin: models.ProjectOrigin{ProjectSource: ca.Name, ProjectSourceCollegeID: &ca.ID}}
+	schoolComp := models.CompDirectory{CompCode: "IX1", CompName: "集成校赛", CompLevel: "校级", ManagerID: teacher.ID, CollegeID: &ca.ID, Year: 2026, ProjectOrigin: models.ProjectOrigin{ProjectSource: ca.Name, ProjectSourceCollegeID: &ca.ID}}
 	ownComp := models.CompDirectory{CompCode: "IX2", CompName: "集成甲省赛", CompLevel: "省级", ManagerID: teacher.ID, CollegeID: &ca.ID, Year: 2026, ProjectOrigin: models.ProjectOrigin{ProjectSource: ca.Name, ProjectSourceCollegeID: &ca.ID}}
 	otherManager := models.User{Username: "IT002", Realname: "乙院教师", IdentityType: "staff", College: cb.Name}
 	require.NoError(t, db.Create(&otherManager).Error)

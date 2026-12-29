@@ -143,16 +143,17 @@ func TestAwardImportBatchMySQL(t *testing.T) {
 			var leftovers int64
 			require.NoError(t, db.Model(&models.Award{}).Where("comp_id = ?", rollbackComp.ID).Count(&leftovers).Error)
 			require.Zero(t, leftovers)
-			// A student already in this event cannot be assigned to a different project.
-			conflict := rows[0]
-			conflict.ProjectName = "其他项目"
-			result, bad, err := validateAwardRows(db, comp.ID, []AwardImportRow{conflict}, true)
+			// A second project is independent of this student's original award.
+			other := rows[0]
+			other.ProjectName = "其他项目"
+			result, bad, err := validateAwardRows(db, comp.ID, []AwardImportRow{other, rows[0]}, true)
 			require.NoError(t, err)
-			require.Equal(t, 1, bad)
-			require.Contains(t, result[0].Error, "其他获奖记录")
+			require.Zero(t, bad)
+			require.False(t, result[0].Existing)
+			require.True(t, result[1].Existing)
 			// A deleted membership stops blocking subsequent imports.
 			require.NoError(t, db.Delete(&first).Error)
-			result, bad, err = validateAwardRows(db, comp.ID, []AwardImportRow{conflict}, true)
+			result, bad, err = validateAwardRows(db, comp.ID, rows[:1], true)
 			require.NoError(t, err)
 			require.Zero(t, bad)
 			require.False(t, result[0].Existing)

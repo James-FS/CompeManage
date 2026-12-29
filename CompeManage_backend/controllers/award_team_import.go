@@ -146,6 +146,10 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 		candidates = append(candidates, batch...)
 	}
 	claimed := map[uint]bool{}
+	type teamAwardKey struct {
+		project, track, month, category, grade, members string
+	}
+	seen := make(map[teamAwardKey]bool, len(rows))
 	byStudent := map[uint][]models.Award{}
 	for _, award := range candidates {
 		for _, member := range award.Members {
@@ -163,7 +167,18 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 		if row.Error == "" && previous[row.ImportRowKey] {
 			row.Existing = true
 		}
+		var key teamAwardKey
 		if row.Error == "" && !row.Existing {
+			ids := make([]uint, len(row.TeamMembers))
+			for j, member := range row.TeamMembers {
+				ids[j] = member.user.ID
+			}
+			slices.Sort(ids)
+			key = teamAwardKey{row.ProjectName, row.Track, row.AwardMonth, row.Category, row.AwardName, fmt.Sprint(ids)}
+			if seen[key] {
+				row.Duplicate = true
+				continue
+			}
 			for _, award := range byStudent[row.TeamMembers[0].user.ID] {
 				if sameTeamImportAward(row, award) {
 					canMerge := award.Source == "supplement"
@@ -213,6 +228,7 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 			bad++
 		} else if !row.Existing {
 			previous[row.ImportRowKey] = true
+			seen[key] = true
 		}
 	}
 	return rows, bad, nil

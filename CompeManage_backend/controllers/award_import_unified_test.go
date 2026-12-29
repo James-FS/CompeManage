@@ -484,20 +484,20 @@ func TestUnifiedAwardImportMySQL(t *testing.T) {
 		require.Zero(t, count(&models.Award{}, "comp_id = ?", first.ID))
 	})
 	t.Run("scope filters candidates and the downloaded directory", func(t *testing.T) {
-		own := newComp("权限同名", year, &cb.ID, "省级", a.ID)
-		hidden := newComp("权限同名", year, &ca.ID, "省级", b.ID)
-		school := newComp("校级可填报", year, &cb.ID, "校级", a.ID)
+		own := newComp("权限同名", year, &ca.ID, "省级", a.ID)
+		hidden := newComp("权限同名", year, &cb.ID, "省级", b.ID)
+		school := newComp("校级可填报", year, &ca.ID, "校级", a.ID)
 		unassigned := newComp("未绑定学院", year, nil, "省级", a.ID)
 		blocked := row(hidden, b)
 		blocked.CompCode = hidden.CompCode
 		blocked.CompID = hidden.ID
 		_, result := invoke([]AwardImportRow{row(own, b), blocked, row(school, b), row(unassigned, a)}, true, "college_admin", a.ID, &ca.ID)
-		require.Equal(t, 3, result.Success)
-		require.Equal(t, 1, result.Failed)
+		require.Equal(t, 2, result.Success)
+		require.Equal(t, 2, result.Failed)
 		require.Empty(t, result.Rows[0].Error)
 		require.NotEmpty(t, result.Rows[1].Error)
 		require.Empty(t, result.Rows[2].Error)
-		require.Empty(t, result.Rows[3].Error)
+		require.NotEmpty(t, result.Rows[3].Error)
 		require.Equal(t, own.ID, result.Rows[0].CompID)
 		require.Empty(t, result.Rows[1].Candidates)
 		_, manager := invoke([]AwardImportRow{row(own, a), blocked}, false, "competition_manager", a.ID, nil)
@@ -524,10 +524,10 @@ func TestUnifiedAwardImportMySQL(t *testing.T) {
 		}
 		require.Equal(t, 1, sameNameCount, "only the accessible same-name competition belongs in the directory")
 	})
-	t.Run("partial members, repair and per-event student uniqueness", func(t *testing.T) {
+	t.Run("partial members, repair and distinct projects for one student", func(t *testing.T) {
 		comp := newComp("部分成员", year, &ca.ID, "省级", a.ID)
 		bad := row(comp, b)
-		bad.Name = "错误姓名"
+		bad.StudentNumber = "无效学号"
 		_, result := invoke([]AwardImportRow{row(comp, a), bad}, true, "school_admin", a.ID, nil)
 		require.Equal(t, 1, result.Success)
 		require.Equal(t, 1, result.Failed)
@@ -537,7 +537,7 @@ func TestUnifiedAwardImportMySQL(t *testing.T) {
 		other := row(comp, a)
 		other.ProjectName = "另一个团队"
 		_, result = invoke([]AwardImportRow{other}, true, "school_admin", a.ID, nil)
-		require.Equal(t, 1, result.Failed)
+		require.Equal(t, 1, result.Success)
 		conflict := newComp("共享信息冲突", year, &ca.ID, "省级", a.ID)
 		bad = row(conflict, b)
 		bad.AwardName = "二等奖"
@@ -599,7 +599,7 @@ func TestUnifiedAwardImportMySQL(t *testing.T) {
 		}
 		done := make(chan concurrentResult, 1)
 		later := row(comp, a)
-		later.ProjectName = "后提交项目"
+		later.ProjectName = "并发提交的相同项目"
 		go func() {
 			status, result := invoke([]AwardImportRow{later}, true, "school_admin", a.ID, nil)
 			done <- concurrentResult{status, result}
@@ -610,7 +610,7 @@ func TestUnifiedAwardImportMySQL(t *testing.T) {
 			t.Fatal("directory lookup did not reach the concurrency barrier")
 		}
 		first := row(comp, a)
-		first.ProjectName = "先提交项目"
+		first.ProjectName = later.ProjectName
 		validated, bad, err := validateAwardRows(writer, comp.ID, []AwardImportRow{first}, false)
 		require.NoError(t, err)
 		require.Zero(t, bad)
@@ -621,8 +621,8 @@ func TestUnifiedAwardImportMySQL(t *testing.T) {
 		case got := <-done:
 			require.Equal(t, 200, got.status)
 			require.Zero(t, got.result.Success, "a stale snapshot must not allow a second award for this student")
-			require.Equal(t, 1, got.result.Failed)
-			require.Contains(t, got.result.Rows[0].Error, "已有其他获奖记录")
+			require.Zero(t, got.result.Failed)
+			require.Equal(t, 1, got.result.Existing)
 		case <-time.After(10 * time.Second):
 			t.Fatal("concurrent import did not finish after the competition lock was released")
 		}
