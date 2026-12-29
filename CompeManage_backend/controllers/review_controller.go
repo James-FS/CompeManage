@@ -1045,7 +1045,10 @@ func ConfirmReviewResult(c *gin.Context) {
 
 	// 获取 CompDirectory 用于拼接 AwardLevel
 	var comp models.CompDirectory
-	database.DB.WithContext(c.Request.Context()).Select("comp_level").First(&comp, req.CompID)
+	if err := database.DB.WithContext(c.Request.Context()).Select("comp_level").First(&comp, req.CompID).Error; err != nil {
+		utils.InternalServerError(c, "读取赛事级别失败", err)
+		return
+	}
 
 	levelPrefix := comp.CompLevel // "校级"/"省级"/"国家级"/"国际级"
 
@@ -1054,6 +1057,7 @@ func ConfirmReviewResult(c *gin.Context) {
 	defer func() {
 		if r := recover(); r != nil {
 			tx.Rollback()
+			panic(r)
 		}
 	}()
 
@@ -1071,18 +1075,25 @@ func ConfirmReviewResult(c *gin.Context) {
 		for i := 0; i < ac.Count && rankIdx < totalWorks; i++ {
 			item := ranked[rankIdx]
 			award := models.Award{
-				CompID:     req.CompID,
-				RegID:      item.regID,
-				LevelRank:  levelRank,
-				AwardLevel: levelPrefix + ac.Level,
-				AwardName:  levelPrefix + ac.Level,
-				Status:     "approved",
-				Source:     "review",
-				AwardTime:  &now,
+				CompID:        req.CompID,
+				RegID:         item.regID,
+				LevelRank:     levelRank,
+				AwardLevel:    levelPrefix + ac.Level,
+				AwardName:     ac.Level,
+				AwardCategory: levelPrefix,
+				AdvisorInfo:   "[]",
+				Status:        "approved",
+				Source:        "review",
+				AwardTime:     &now,
 			}
 			if err := tx.Create(&award).Error; err != nil {
 				tx.Rollback()
 				utils.InternalServerError(c, "创建获奖记录失败", err)
+				return
+			}
+			if err := database.EnsureAwardMembers(tx, award.ID); err != nil {
+				tx.Rollback()
+				utils.InternalServerError(c, "写入评审获奖成员失败", err)
 				return
 			}
 			rankIdx++
