@@ -7,7 +7,7 @@
  *    - 赛事B：校管理员从详情进入导入页，上传 Excel，核对部分导入结果并删除失败行
  *             （2人跨学院团队 + 校赛个人 + 国际级个人，验证国际级归一为国家级）
  *    - 赛事C：院管理员手动录入本院 2 人团队（含跨赛重复队员）
- * 3. 校管理员回到"校赛填报"，按赛事年份导出附件1（省级以上项目）与附件2（省级以上学生），
+ * 3. 校管理员回到"校赛填报"，按获奖年份导出附件1（省级以上项目）与附件2（省级以上学生），
  *    解析下载的 Excel 核对内容：省级以上样例齐全、校赛样例不出现
  *
  * 运行：npx playwright test --config=playwright.flow.config.js
@@ -338,15 +338,15 @@ test('院管理员为赛事C手动新增 2 人团队获奖', async ({ page }) =>
   await expect(page.locator('.el-table__body tr').filter({ hasText: P.C1 })).toContainText(/赵雨桐、王奕辰|王奕辰、赵雨桐/)
 })
 
-test('校管理员按赛事年份导出附件1/附件2并核对内容', async ({ page }) => {
+test('校管理员按获奖年份导出附件1/附件2并核对内容', async ({ page }) => {
   test.setTimeout(120_000) // 全量并行下导出+解析耗时
   const comps = state.comps
   await login(page, SCHOOL_ADMIN)
   await page.goto('/#/award/list')
   await expect(page.getByText('赛事年份', { exact: true })).toBeVisible()
 
-  // 按赛事年份过滤导出
-  const yearInput = page.getByPlaceholder('全部赛事年份')
+  // 按获奖年份过滤导出
+  const yearInput = page.getByPlaceholder('全部获奖年份')
   await yearInput.fill(YEAR)
   await yearInput.press('Enter')
   await yearInput.blur()
@@ -371,7 +371,7 @@ test('校管理员按赛事年份导出附件1/附件2并核对内容', async ({
 
   // ---- 附件1：省级以上项目一览 ----
   const projectRows = sheetRowTexts(f1, '获奖项目')
-  expect(projectRows.some(t => t.includes(`${YEAR}年`)), '标题应含赛事年份').toBe(true)
+  expect(projectRows.some(t => t.includes(`${YEAR}年`)), '标题应含获奖年份').toBe(true)
   const findProjectRow = token => projectRows.find(t => t.includes(token))
 
   const rA1 = findProjectRow(P.A1)

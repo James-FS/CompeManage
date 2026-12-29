@@ -19,7 +19,6 @@ const queryParams = ref({
 })
 const total = ref(0)
 // 筛选条件：关键词（名称/编号）、级别、举办年份、进行状态；服务端过滤。
-// 其中年份同时用作附件导出的年份口径
 const createDefaultFilters = () => ({
   keyword: '',
   level: '',
@@ -85,13 +84,14 @@ const goImport = (id) => {
   router.push({ name: 'AwardImport', params: { id } })
 }
 
-// 5. 按赛事年份导出省级以上获奖附件，留空则按年份分别生成工作表
+// 5. 按获奖年份导出省级以上获奖附件，留空则按年份分别生成工作表
 const exporting = ref(false)
 // 2026-12-02 方案A：按赛事筛选（一个赛事一个附件）
 const exportCompID = ref('')
 const exportCompetitions = ref([])
-if (userStore.role === 'college_admin') {
-  watch(() => filters.value.year, async (year, _, onCleanup) => {
+const awardYear = ref(filters.value.year)
+if (['school_admin', 'college_admin', 'competition_manager'].includes(userStore.role)) {
+  watch(awardYear, async (year, _, onCleanup) => {
     let active = true
     onCleanup(() => { active = false })
     exportCompID.value = ''
@@ -107,7 +107,7 @@ if (userStore.role === 'college_admin') {
 async function downloadExport(kind) {
   exporting.value = true
   try {
-    const exportYear = filters.value.year || ''
+    const exportYear = awardYear.value || ''
     const compID = exportCompID.value || ''
     const res = kind === 'projects' ? await api.exportAwardProjects(exportYear, compID) : await api.exportAwardStudents(exportYear, compID)
     // Blob 类型为 JSON 说明后端报错
@@ -119,7 +119,7 @@ async function downloadExport(kind) {
     const blob = new Blob([res], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
     const link = document.createElement('a')
     link.href = window.URL.createObjectURL(blob)
-    const yearSuffix = exportYear ? `${exportYear}年` : '全部赛事年份'
+    const yearSuffix = exportYear ? `${exportYear}年` : '全部获奖年份'
     const awardLabel = kind === 'projects' ? '获奖项目' : '获奖学生'
     link.download = `${yearSuffix}大学生参加省级以上各类竞赛${awardLabel}一览表（本科生获奖统计）.xlsx`
     link.style.display = 'none'
@@ -185,7 +185,6 @@ onMounted(fetchList)
           </el-select>
         </el-form-item>
         <el-form-item label="赛事年份">
-          <!-- 同时驱动列表过滤与附件导出年份 -->
           <el-date-picker
             v-model="filters.year"
             type="year"
@@ -220,8 +219,17 @@ onMounted(fetchList)
           统一导入获奖名单
         </el-button>
       </el-tooltip>
+      <span>获奖年份</span>
+      <el-date-picker
+        v-model="awardYear"
+        type="year"
+        value-format="YYYY"
+        placeholder="全部获奖年份"
+        clearable
+        style="width: 140px"
+      />
       <el-select v-model="exportCompID" placeholder="选择赛事（留空导全部）" clearable style="width: 200px; margin-right: 10px;">
-        <el-option v-for="comp in (userStore.role === 'college_admin' ? exportCompetitions : compList)" :key="comp.id" :label="comp.comp_name" :value="comp.id" />
+        <el-option v-for="comp in exportCompetitions" :key="comp.id" :label="comp.comp_name" :value="comp.id" />
       </el-select>
       <el-button type="success" :icon="Download" :loading="exporting" @click="downloadExport('projects')">
         导出附件1：省级以上获奖项目一览表

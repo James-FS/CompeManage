@@ -298,7 +298,7 @@ func TestGetCompetitionList_StatusBranches(t *testing.T) {
 func TestGetStatisticsDashboard_CacheHit(t *testing.T) {
 	rdb := ensureRedisForUserList(t)
 
-	cacheKey := middleware.VersionedCacheKey(t.Context(), middleware.DashboardCache, "v6:5:school_admin:0:m6")
+	cacheKey := middleware.VersionedCacheKey(t.Context(), middleware.DashboardCache, "v7:5:school_admin:0:m6:y")
 	rdb.Set(t.Context(), cacheKey, `{"total_competitions":7}`, 0)
 
 	_, w, c := buildGET("/api/statistics/dashboard")
@@ -315,7 +315,7 @@ var _ = gin.H{}
 func TestSubmitDeclarationInvalidatesDashboard(t *testing.T) {
 	ctx := t.Context()
 	rdb := ensureRedisForUserList(t)
-	const suffix = "v6:1:school_admin:0:m6"
+	const suffix = "v7:1:school_admin:0:m6:y"
 	oldKey := middleware.VersionedCacheKey(ctx, middleware.DashboardCache, suffix)
 	require.NoError(t, rdb.Set(ctx, oldKey, "{}", time.Minute).Err())
 	mock := setupUserManageDBMock(t)
@@ -361,7 +361,7 @@ func TestDashboardDoesNotCacheFailedMetrics(t *testing.T) {
 	c.Set("role_code", "school_admin")
 	GetStatisticsDashboard(c)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
-	_, value := middleware.ReadVersionedCache(t.Context(), middleware.DashboardCache, "v6:1:school_admin:0:m6")
+	_, value := middleware.ReadVersionedCache(t.Context(), middleware.DashboardCache, "v7:1:school_admin:0:m6:y")
 	require.Empty(t, value)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

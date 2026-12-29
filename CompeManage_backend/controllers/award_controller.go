@@ -132,7 +132,7 @@ func GetAwardCompList(c *gin.Context) {
 		return
 	}
 
-	if scope.IsCollegeAdmin() && c.Query("export_only") == "1" {
+	if c.Query("export_only") == "1" && (scope.IsSchoolAdmin() || scope.IsCollegeAdmin() || scope.RoleCode == "competition_manager") {
 		listAwardExportCompetitions(c, scope)
 		return
 	}

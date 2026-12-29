@@ -132,7 +132,7 @@ export const api = {
   exportAwardProjects: (year, compID) => get(`/api/award/export/projects${year || compID ? `?${year ? `year=${year}` : ''}${year && compID ? '&' : ''}${compID ? `comp_id=${compID}` : ''}` : ''}`, {}, { responseType: 'blob' }),
   exportAwardStudents: (year, compID) => get(`/api/award/export/students${year || compID ? `?${year ? `year=${year}` : ''}${year && compID ? '&' : ''}${compID ? `comp_id=${compID}` : ''}` : ''}`, {}, { responseType: 'blob' }),
   // 一键三合一上报 Excel（附件1+附件2+汇总表）
-  exportAwardReport: (year) => get(`/api/award/export/report${year ? `?year=${year}` : ''}`, {}, { responseType: 'blob' }),
+  exportAwardReport: (year, filters) => get(`/api/award/export/report${year ? `?year=${year}` : ''}`, filters, { responseType: 'blob' }),
   getMyAwardList: (params, config) => get('/api/award/student/my-awards', params, config),
   updateStudentAwardProofs: (id, data) => put(`/api/award/student/${id}/proofs`, data, { handleErrorLocally: true }),
   auditAwardProofs: (id, data) => put(`/api/award/audit/${id}/proofs`, data, { handleErrorLocally: true }),

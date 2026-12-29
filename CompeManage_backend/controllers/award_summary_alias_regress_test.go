@@ -31,7 +31,7 @@ func TestBuildAwardSummaryRows_AliasFix(t *testing.T) {
 	require.NoError(t, db.Create(&award).Error)
 
 	scope := &UserAccessScope{UserID: 1, RoleCode: "school_admin"}
-	rows, err := buildAwardSummaryRows(context.Background(), scope, "")
+	rows, err := buildAwardSummaryRows(context.Background(), scope, awardExportFilter{})
 	require.NoError(t, err)
 	require.Len(t, rows, 1, "修复前此处为 0 行（恒过滤）")
 	assert.Equal(t, "汇总修复赛", rows[0][2])

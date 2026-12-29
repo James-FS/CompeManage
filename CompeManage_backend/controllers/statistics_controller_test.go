@@ -88,7 +88,7 @@ func TestDashboardCompetitionCache(t *testing.T) {
 	}
 	for _, query := range []string{
 		"page=1", "page_size=1", "page=2&page_size=1", "ranking=true",
-		"college=A", "name=A", "level=A", "sort=reg_count", "sort=reg_count&order=ascending",
+		"year=2025", "year=2026", "college=A", "name=A", "level=A", "sort=reg_count", "sort=reg_count&order=ascending",
 	} {
 		expectQuery(query)
 		request(query, query)
