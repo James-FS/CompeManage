@@ -23,30 +23,31 @@ func ExportAwardReport(c *gin.Context) {
 	if !ok {
 		return
 	}
-	year, ok := awardExportYear(c)
+	year, ok := awardYear(c)
 	if !ok {
 		return
 	}
 	unit := awardExportUnit(c, scope)
 	ctx := c.Request.Context()
 
-	projRows, err := buildAwardProjectRows(ctx, scope, year, 0)
+	filter := awardExportFilter{year: year, competitionFilters: readCompetitionFilters(c)}
+	projRows, err := buildAwardProjectRows(ctx, scope, filter)
 	if err != nil {
 		utils.InternalServerError(c, "查询获奖项目失败", err)
 		return
 	}
-	stuRows, err := buildAwardStudentRows(ctx, scope, year, 0)
+	stuRows, err := buildAwardStudentRows(ctx, scope, filter)
 	if err != nil {
 		utils.InternalServerError(c, "查询获奖学生失败", err)
 		return
 	}
-	summaryRows, err := buildAwardSummaryRows(ctx, scope, year)
+	summaryRows, err := buildAwardSummaryRows(ctx, scope, filter)
 	if err != nil {
 		utils.InternalServerError(c, "查询汇总数据失败", err)
 		return
 	}
 
-	// 合并各年份到单一工作表；year 为空时标题显示“全部赛事年份”
+	// 合并各年份到单一工作表；year 为空时标题显示“全部获奖年份”
 	yearNum := -1
 	if year != "" {
 		yearNum, _ = strconv.Atoi(year)
@@ -99,7 +100,7 @@ func ExportAwardReport(c *gin.Context) {
 		return
 	}
 	label := "学科竞赛获奖上报汇总"
-	suffix := "全部赛事年份"
+	suffix := "全部获奖年份"
 	if year != "" {
 		suffix = year + "年"
 	}
@@ -120,7 +121,10 @@ func flattenAwardRows(grouped map[int][][]interface{}) [][]interface{} {
 	sort.Ints(years)
 	flat := [][]interface{}{}
 	for _, y := range years {
-		flat = append(flat, grouped[y]...)
+		for _, row := range grouped[y] {
+			row[0] = len(flat) + 1
+			flat = append(flat, row)
+		}
 	}
 	return flat
 }
@@ -194,29 +198,15 @@ func copyEmbeddedSheetInto(dst *excelize.File, embeddedPath, srcSheet, dstSheet 
 	return nil
 }
 
-// 汇总表表头（刘老师「汇总」页样式；2026-10-29 扩至四级：新增 校级一等/二等/三等）
+// 汇总表按实际获奖类别分列。
 var awardSummaryHeaders = []string{
 	"序号", "承办学院", "竞赛名称", "国际一等奖", "国际二等奖", "国家特等奖", "国家一等", "国家二等",
-	"国家三等", "省特等奖", "省级一等", "省级二等", "省级三等", "校级一等", "校级二等", "校级三等", "合计", "备注",
+	"国家三等", "省级特等奖", "省级一等", "省级二等", "省级三等",
+	"省部级特等奖", "省部级一等", "省部级二等", "省部级三等", "校级一等", "校级二等", "校级三等", "合计", "备注",
 }
 
-// awardSummaryBucket 把一场比赛的获奖归入汇总表等级列；返回列下标（0=国际一等奖 ... 9=省级三等，
-// 10=校级一等 11=校级二等 12=校级三等），无法归类返回 -1（仍计入合计）。
-// 2026-10-29：口径扩至四级，校级赛事也进入汇总；"校赛"为历史值同校级。
-func awardSummaryBucket(compLevel, awardText string) int {
-	family := 0 // 0国际 1国家 2省 3校
-	switch compLevel {
-	case "国际级":
-		family = 0
-	case "国家级":
-		family = 1
-	case "省级", "省部级":
-		family = 2
-	case "校级", "校赛":
-		family = 3
-	default:
-		return -1
-	}
+// awardSummaryBucket 返回等级列下标。模板没有对应列的奖项只计入合计。
+func awardSummaryBucket(category, awardText string) int {
 	grade := -1
 	switch {
 	case strings.Contains(awardText, "特等奖"):
@@ -230,49 +220,39 @@ func awardSummaryBucket(compLevel, awardText string) int {
 	default:
 		return -1
 	}
-	switch family {
-	case 0: // 国际列只有 一等/二等
-		if grade == 1 {
-			return 0
+	switch category {
+	case "国际级":
+		if grade == 1 || grade == 2 {
+			return grade - 1
 		}
-		if grade == 2 {
-			return 1
-		}
-		return -1
-	case 1: // 国家特等/一等/二等/三等 -> 2..5
-		if grade >= 0 && grade <= 3 {
-			return 2 + grade
-		}
-	case 2: // 省特等/一等/二等/三等 -> 6..9
-		if grade >= 0 && grade <= 3 {
-			return 6 + grade
-		}
-	default: // 校级一等/二等/三等 -> 10..12（无特等列）
-		if grade >= 1 && grade <= 3 {
-			return 9 + grade
+	case "国家级":
+		return 2 + grade
+	case "省级":
+		return 6 + grade
+	case "省部级":
+		return 10 + grade
+	case "校级", "校赛":
+		if grade >= 1 {
+			return 13 + grade
 		}
 	}
 	return -1
 }
 
-// buildAwardSummaryRows 汇总表数据：按赛事聚合省级以上获奖等级分布。
-// 列：序号, 承办学院, 竞赛名称, 10个等级列, 合计, 备注(团体/个人)。
-func buildAwardSummaryRows(ctx context.Context, scope *UserAccessScope, year string) ([][]interface{}, error) {
+// 汇总表按赛事 ID 分组，等级列取实际获奖类别。合计按奖项计，不按成员计。
+func buildAwardSummaryRows(ctx context.Context, scope *UserAccessScope, filter awardExportFilter) ([][]interface{}, error) {
 	q := database.DB.WithContext(ctx).Table("awards a").
-		Select("cd.comp_name, cd.comp_level, comp_manager.college AS college_name, cdp.participant_type, a.award_name, a.award_level, a.award_category").
+		Select("cd.id AS comp_id, cd.comp_name, comp_manager.college AS college_name, cdp.participant_type, a.award_name, a.award_level, a.award_category").
 		Joins("JOIN comp_directories cd ON cd.id = a.comp_id AND cd.delete_time IS NULL").
 		Joins("LEFT JOIN users comp_manager ON comp_manager.id = cd.manager_id AND comp_manager.delete_time IS NULL").
 		Joins("LEFT JOIN comp_details cdp ON cdp.comp_id = a.comp_id AND cdp.delete_time IS NULL").
-		Where("a.delete_time IS NULL").Where("a.status IN ?", awardExportFilterStatus()).
-		Where("cd.comp_level IN ?", []string{"国际级", "国家级", "省部级", "省级", "校级", "校赛"}).
-		Order("comp_manager.college ASC, cd.comp_name ASC, a.id ASC")
-	if year != "" {
-		q = q.Where("cd.year = ?", year)
-	}
-	q = applyAwardExportCompetitionScope(q, scope)
+		Order("comp_manager.college ASC, cd.comp_name ASC, cd.year ASC, cd.id ASC, a.id ASC")
+	ids := countedAwardIDs(q, filter.year).Joins("JOIN comp_directories cd ON cd.id = src.comp_id AND cd.delete_time IS NULL")
+	q = filter.apply(q, applyAwardExportCompetitionScope(ids, scope), "a")
 
 	var list []struct {
-		CompName, CompLevel, CollegeName     string
+		CompID                               uint
+		CompName, CollegeName                string
 		ParticipantType                      *int8
 		AwardName, AwardLevel, AwardCategory string
 	}
@@ -283,13 +263,13 @@ func buildAwardSummaryRows(ctx context.Context, scope *UserAccessScope, year str
 	type summaryGroup struct {
 		college, name string
 		participant   *int8
-		buckets       [13]int
+		buckets       [17]int
 		total         int
 	}
-	order := []string{}
-	groups := map[string]*summaryGroup{}
+	order := []uint{}
+	groups := map[uint]*summaryGroup{}
 	for _, item := range list {
-		key := item.CompName + "\x00" + item.CompLevel
+		key := item.CompID
 		g, ok := groups[key]
 		if !ok {
 			g = &summaryGroup{college: item.CollegeName, name: item.CompName, participant: item.ParticipantType}
@@ -301,7 +281,8 @@ func buildAwardSummaryRows(ctx context.Context, scope *UserAccessScope, year str
 		if text == "" {
 			text = item.AwardLevel
 		}
-		if b := awardSummaryBucket(item.CompLevel, text+item.AwardCategory); b >= 0 {
+		category := awardCategoryPrefix(item.AwardCategory, item.AwardLevel)
+		if b := awardSummaryBucket(category, text); b >= 0 {
 			g.buckets[b]++
 		}
 	}
@@ -380,11 +361,11 @@ func addAwardSummarySheet(f *excelize.File, year int, rows [][]interface{}) erro
 		}
 	}
 
-	widths := []float64{6, 22, 40, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 8, 8}
-	for i, w := range widths {
-		col, _ := excelize.ColumnNumberToName(i + 1)
-		f.SetColWidth(sheet, col, col, w)
-	}
+	f.SetColWidth(sheet, "A", "A", 6)
+	f.SetColWidth(sheet, "B", "B", 22)
+	f.SetColWidth(sheet, "C", "C", 40)
+	f.SetColWidth(sheet, "D", lastCol, 12)
+	f.SetColWidth(sheet, "N", "Q", 15)
 
 	endRow := 2 + len(rows)
 	f.SetDefinedName(&excelize.DefinedName{Name: "_xlnm.Print_Area", Scope: sheet,

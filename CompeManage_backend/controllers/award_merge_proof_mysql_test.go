@@ -107,11 +107,11 @@ func TestAwardMergeProofMySQL(t *testing.T) {
 	require.Equal(t, "新赛道", a.Track)
 	require.Equal(t, "省级一等奖", a.AwardLevel)
 	scope := &UserAccessScope{RoleCode: "school_admin", UserID: admin.ID}
-	projects, err := buildAwardProjectRows(t.Context(), scope, "", comp.ID)
+	projects, err := buildAwardProjectRows(t.Context(), scope, awardExportFilter{compID: comp.ID})
 	require.NoError(t, err)
 	require.Len(t, projects[comp.Year], 1)
 	require.Equal(t, "确认项目", projects[comp.Year][0][3])
-	people, err := buildAwardStudentRows(t.Context(), scope, "", comp.ID)
+	people, err := buildAwardStudentRows(t.Context(), scope, awardExportFilter{compID: comp.ID})
 	require.NoError(t, err)
 	require.Len(t, people[comp.Year], 2)
 	require.Equal(t, "确认项目", people[comp.Year][0][7])

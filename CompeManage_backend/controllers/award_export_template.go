@@ -35,7 +35,7 @@ func awardExportTemplateLayout(kind string) awardExportLayout {
 	return awardExportLayout{"获奖学生", 3, 18, 25, 2, 12, 33}
 }
 
-// 一份附件按赛事年份分工作表；获奖时间仅显示原获奖月份，不用于选择赛事年份。
+// 一份附件按实际获奖年份分工作表。
 func buildAwardExportWorkbook(kind, selectedYear, unit string, rowsByYear map[int][][]interface{}) (*excelize.File, error) {
 	data, err := awardExportTemplates.ReadFile("templates/award_" + kind + ".xlsx")
 	if err != nil {
@@ -85,7 +85,7 @@ func buildAwardExportWorkbook(kind, selectedYear, unit string, rowsByYear map[in
 		if len(years) > 1 {
 			name := fmt.Sprintf("%d年%s", year, layout.Sheet)
 			if year <= 0 {
-				name = "未设置赛事年份" + layout.Sheet
+				name = "未设置获奖年份" + layout.Sheet
 			}
 			if err := f.SetSheetName(sheet, name); err != nil {
 				return fail(err)
@@ -108,11 +108,11 @@ func fillAwardExportSheet(f *excelize.File, sheet string, layout awardExportLayo
 	if err != nil {
 		return err
 	}
-	yearLabel := "全部赛事年份"
+	yearLabel := "全部获奖年份"
 	if year > 0 {
 		yearLabel = fmt.Sprintf("%d年", year)
 	} else if year == 0 && len(rows) > 0 {
-		yearLabel = "未设置赛事年份"
+		yearLabel = "未设置获奖年份"
 	}
 	if err := f.SetCellStr(sheet, "A1", strings.ReplaceAll(title, "{{year}}年", yearLabel)); err != nil {
 		return err
@@ -199,7 +199,7 @@ func addAwardExportTrackSheet(f *excelize.File, kind string, grouped map[int][][
 		}
 	}
 	sort.Ints(years)
-	rows := [][]interface{}{{"赛事年份", "获奖记录编号", "附件序号", "赛事名称", "参赛项目名称", "获奖成员", "赛道名称"}}
+	rows := [][]interface{}{{"获奖年份", "获奖记录编号", "附件序号", "赛事名称", "参赛项目名称", "获奖成员", "赛道名称"}}
 	for _, year := range years {
 		for _, row := range grouped[year] {
 			if len(row) != layout.Columns+1 {

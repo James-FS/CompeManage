@@ -14,6 +14,11 @@ import (
 	"gorm.io/gorm"
 )
 
+func expectNoAwardDuplicates(mock sqlmock.Sqlmock) {
+	mock.ExpectQuery("SELECT .* FROM .comp_directories.*FOR UPDATE").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+	mock.ExpectQuery("SELECT claim.id AS claim_id.*FROM awards claim").WillReturnRows(sqlmock.NewRows([]string{"claim_id", "other_id", "student_id"}))
+}
+
 // 构造带原始 JSON body 的请求（用于绑定失败分支）
 func buildRawPOST(body string) (*httptest.ResponseRecorder, *gin.Context) {
 	req := httptest.NewRequest("POST", "/", strings.NewReader(body))
@@ -67,6 +72,7 @@ func TestPassAwardAudit_UpdateError(t *testing.T) {
 	mock.ExpectQuery("SELECT .* FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 	mock.ExpectBegin()
+	expectNoAwardDuplicates(mock)
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnError(fmt.Errorf("db error"))
 	mock.ExpectRollback()
@@ -88,6 +94,7 @@ func TestPassAwardAudit_VersionConflict(t *testing.T) {
 	mock.ExpectQuery("SELECT .* FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 	mock.ExpectBegin()
+	expectNoAwardDuplicates(mock)
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnResult(sqlmock.NewResult(0, 0)) // 0 行受影响 → 版本冲突
 	mock.ExpectRollback()
@@ -109,6 +116,7 @@ func TestPassAwardAudit_RegisterUpdateError(t *testing.T) {
 	mock.ExpectQuery("SELECT .* FROM `registers`").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(10))
 	mock.ExpectBegin()
+	expectNoAwardDuplicates(mock)
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE `registers` SET").
@@ -130,6 +138,7 @@ func TestPassAwardAudit_CommitError(t *testing.T) {
 	mock.ExpectQuery("SELECT .* FROM `awards`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "comp_id", "reg_id"}).AddRow(1, "draft", 1, 0))
 	mock.ExpectBegin()
+	expectNoAwardDuplicates(mock)
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit().WillReturnError(fmt.Errorf("commit failed"))
@@ -253,6 +262,7 @@ func TestBatchPassAwardAudit_UpdateError(t *testing.T) {
 	defer mock.ExpectationsWereMet()
 
 	mock.ExpectBegin()
+	expectNoAwardDuplicates(mock)
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnError(fmt.Errorf("db error"))
 	mock.ExpectRollback()
@@ -270,6 +280,7 @@ func TestBatchPassAwardAudit_RegisterUpdateError(t *testing.T) {
 	defer mock.ExpectationsWereMet()
 
 	mock.ExpectBegin()
+	expectNoAwardDuplicates(mock)
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("SELECT \\* FROM `awards`").
@@ -291,6 +302,7 @@ func TestBatchPassAwardAudit_CommitError(t *testing.T) {
 	defer mock.ExpectationsWereMet()
 
 	mock.ExpectBegin()
+	expectNoAwardDuplicates(mock)
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery("SELECT \\* FROM `awards`").
@@ -388,6 +400,7 @@ func TestBatchPassAwardAudit_VersionConflict(t *testing.T) {
 	defer mock.ExpectationsWereMet()
 
 	mock.ExpectBegin()
+	expectNoAwardDuplicates(mock)
 	mock.ExpectQuery("SELECT \\* FROM `awards`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "comp_id"}).AddRow(1, "draft", 1))
 	mock.ExpectRollback()

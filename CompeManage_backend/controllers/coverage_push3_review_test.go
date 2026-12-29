@@ -433,6 +433,11 @@ func TestInitReviewTasks_ScopedCompNotFound(t *testing.T) {
 // ===================== ConfirmReviewResult 成功路径 =====================
 
 // 完整成功路径：解析排名、按名额生成获奖记录
+func expectReviewMemberSync(mock sqlmock.Sqlmock, id int) {
+	mock.ExpectQuery("SELECT .* FROM `awards`").WillReturnRows(sqlmock.NewRows([]string{"id", "project_name"}).AddRow(id, "测试项目"))
+	mock.ExpectExec("UPDATE `awards` SET").WillReturnResult(sqlmock.NewResult(0, 1))
+}
+
 func TestConfirmReviewResult_Success(t *testing.T) {
 	mock := setupReviewDBMock(t)
 	defer mock.ExpectationsWereMet()
@@ -465,8 +470,10 @@ func TestConfirmReviewResult_Success(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO `awards`").
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	expectReviewMemberSync(mock, 1)
 	mock.ExpectExec("INSERT INTO `awards`").
 		WillReturnResult(sqlmock.NewResult(2, 1))
+	expectReviewMemberSync(mock, 2)
 	mock.ExpectCommit()
 
 	body := map[string]interface{}{
@@ -511,6 +518,7 @@ func TestConfirmReviewResult_AwardCountsExceedWorks(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec("INSERT INTO `awards`").
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	expectReviewMemberSync(mock, 1)
 	mock.ExpectCommit()
 
 	body := map[string]interface{}{

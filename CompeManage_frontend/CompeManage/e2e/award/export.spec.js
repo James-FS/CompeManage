@@ -1,7 +1,7 @@
 import { test, expect } from 'playwright-test-coverage'
 import { mockAwardSession } from '../helpers/award-mock.js'
 
-test('附件导出使用赛事年份，下载新版格式并显示后端错误', async ({ page }) => {
+test('附件导出使用独立的获奖年份，下载新版格式并显示后端错误', async ({ page }) => {
   await mockAwardSession(page)
   const requests = []
   const listRequests = []
@@ -13,7 +13,7 @@ test('附件导出使用赛事年份，下载新版格式并显示后端错误',
   ]
   await page.route(url => url.pathname === '/api/award/list', async route => {
     const url = new URL(route.request().url())
-    listRequests.push(url)
+    if (!url.searchParams.has('export_only')) listRequests.push(url)
     const list = competitions.filter(comp => !url.searchParams.get('year') || String(comp.year) === url.searchParams.get('year'))
     await route.fulfill({ json: { code: 200, data: { list, total: list.length } } })
   })
@@ -33,6 +33,12 @@ test('附件导出使用赛事年份，下载新版格式并显示后端错误',
   await expect(page.getByRole('heading', { name: '当年赛事', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '历史赛事', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '导入获奖名单', exact: true })).toBeVisible()
+  const awardYear = page.getByPlaceholder('全部获奖年份')
+  await expect(awardYear).toHaveValue(currentYear)
+  await awardYear.fill(previousYear)
+  await awardYear.press('Enter')
+  await awardYear.blur()
+  await expect(year).toHaveValue(currentYear)
   await year.fill(previousYear)
   await year.press('Enter')
   await year.blur()
@@ -41,12 +47,15 @@ test('附件导出使用赛事年份，下载新版格式并显示后端错误',
   expect((await projectDownload).suggestedFilename()).toBe(`${previousYear}年大学生参加省级以上各类竞赛获奖项目一览表（本科生获奖统计）.xlsx`)
   expect(requests[0].searchParams.get('year')).toBe(previousYear)
   await expect(page.getByRole('heading', { name: '历史赛事', exact: true })).toBeVisible()
+  await awardYear.fill('')
+  await awardYear.press('Enter')
+  await awardYear.blur()
   await year.fill('')
   await year.press('Enter')
   await year.blur()
   const studentDownload = page.waitForEvent('download')
   await page.getByRole('button', { name: '导出附件2：省级以上获奖学生一览表' }).click()
-  expect((await studentDownload).suggestedFilename()).toBe('全部赛事年份大学生参加省级以上各类竞赛获奖学生一览表（本科生获奖统计）.xlsx')
+  expect((await studentDownload).suggestedFilename()).toBe('全部获奖年份大学生参加省级以上各类竞赛获奖学生一览表（本科生获奖统计）.xlsx')
   expect(requests[1].searchParams.has('year')).toBe(false)
   await expect(page.locator('.comp-card')).toHaveCount(2)
   const unexpectedDownloads = []

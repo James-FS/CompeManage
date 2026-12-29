@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 import { readRequestFailure } from '@/utils/requestFeedback'
 import api from '@/api/index.js'
+import { passAfterReview } from './passAward'
 
 const router = useRouter()
 const awardList = ref([])
@@ -187,13 +188,13 @@ const handleQuickPass = (row) => {
     type: 'success',
   }).then(async () => {
     try {
-      const res = await api.passAwardAudit(row.id, row.update_time)
+      const res = await passAfterReview(row.id, row.update_time)
       if (res.code === 200) {
         row.status = 1
         ElMessage.success('审核已通过')
       }
     } catch (e) {
-      if (!e.messageShown) ElMessage.error(e.message || '审核失败，请重试')
+      if (e !== 'cancel' && e !== 'close') ElMessage.error(readRequestFailure(e).detail || e.message || '审核失败，请重试')
     }
   }).catch(() => {})
 }

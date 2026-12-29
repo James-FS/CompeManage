@@ -157,11 +157,11 @@ func TestUnassignedCompetitionAwardAuditMySQL(t *testing.T) {
 	w = invoke("PUT", "/", "competition_manager", auditor.ID, nil, team.ID, nil, PassAwardAudit)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	// The competition owner can export assigned submissions, including the legacy project.
+	// 无成员的历史项目没有符合本科生附件要求的人员，仍计入看板和汇总表。
 	checkExport := func(index int, compID uint, projects, students []string) {
 		t.Helper()
 		scope := &UserAccessScope{RoleCode: "college_admin", UserID: auditor.ID, ManagedCollegeID: &colleges[index].ID}
-		rows, err := buildAwardProjectRows(t.Context(), scope, "2026", compID)
+		rows, err := buildAwardProjectRows(t.Context(), scope, awardExportFilter{year: "2026", compID: compID})
 		require.NoError(t, err)
 		var names []string
 		for _, row := range rows[2026] {
@@ -173,7 +173,7 @@ func TestUnassignedCompetitionAwardAuditMySQL(t *testing.T) {
 			}
 		}
 		require.ElementsMatch(t, projects, names)
-		rows, err = buildAwardStudentRows(t.Context(), scope, "2026", compID)
+		rows, err = buildAwardStudentRows(t.Context(), scope, awardExportFilter{year: "2026", compID: compID})
 		require.NoError(t, err)
 		names = nil
 		for _, row := range rows[2026] {
@@ -194,7 +194,7 @@ func TestUnassignedCompetitionAwardAuditMySQL(t *testing.T) {
 	}
 	teamStudents := []string{captain.Realname, applicant.Realname}
 	checkExport(1, comp.ID, nil, nil)
-	checkExport(2, comp.ID, []string{team.ProjectName, legacy.ProjectName}, teamStudents)
+	checkExport(2, comp.ID, []string{team.ProjectName}, teamStudents)
 	require.NoError(t, db.Model(&comp).UpdateColumn("manager_id", nil).Error)
 	require.NoError(t, db.Model(&individual).UpdateColumn("status", "approved").Error)
 	checkExport(2, 0, nil, nil)
@@ -203,8 +203,9 @@ func TestUnassignedCompetitionAwardAuditMySQL(t *testing.T) {
 	checkExport(1, comp.ID, []string{team.ProjectName}, teamStudents)
 	checkExport(0, comp.ID, []string{individual.ProjectName}, []string{applicant.Realname})
 
-	imported := models.Award{CompID: comp.ID, ProjectName: "导入项目", AwardCategory: "省级", Source: "import", Status: "approved", AdvisorInfo: "[]"}
+	imported := models.Award{CompID: comp.ID, ProjectName: "导入项目", AwardTime: team.AwardTime, AwardCategory: "省级", Source: "import", Status: "approved", AdvisorInfo: "[]"}
 	require.NoError(t, db.Create(&imported).Error)
 	require.NoError(t, db.Model(&comp).Updates(map[string]any{"manager_id": auditor.ID, "college_id": colleges[2].ID}).Error)
-	checkExport(1, comp.ID, []string{imported.ProjectName}, nil)
+	require.NoError(t, db.Create(&models.AwardMember{AwardID: imported.ID, StudentID: applicant.ID, StudentNumber: applicant.Username, Name: applicant.Realname, College: applicant.College}).Error)
+	checkExport(1, comp.ID, []string{imported.ProjectName}, []string{applicant.Realname})
 }

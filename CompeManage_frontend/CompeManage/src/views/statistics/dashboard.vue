@@ -34,6 +34,13 @@ const trendMonthsRange = ref(6)
 const trendRangeError = ref('')
 const statisticsRequestSequence = ref(0)
 
+const reportYear = ref(String(new Date().getFullYear()))
+const awardCategories = ref({})
+const categoryRows = computed(() =>
+  ['国家级', '省部级', '省级', '校级', '国际级', '未分类']
+    .filter(name => awardCategories.value[name])
+    .map(name => ({ name, ...awardCategories.value[name] }))
+)
 const stats = reactive({
   totalCompetitions: 0,
   totalRegistrations: 0,
@@ -229,6 +236,7 @@ const collegeFilterOptions = computed(() => {
 
 const chartCompetitionStats = computed(() => competitionRanking.value.slice(0, chartLimit.value))
 const detailSearchParams = computed(() => ({
+  year: reportYear.value,
   name: detailSearchName.value,
   level: detailFilters.level,
   college: detailFilters.college,
@@ -367,12 +375,12 @@ const renderCompBarChart = () => {
 watch(chartCompetitionStats, () => nextTick(renderCompBarChart))
 
 // —— 一键导出上报 Excel（附件1+附件2+汇总表） ——
-const reportYear = ref(String(new Date().getFullYear()))
 const exportingReport = ref(false)
 const exportReport = async () => {
   exportingReport.value = true
   try {
-    const res = await api.exportAwardReport(reportYear.value || '')
+    const year = reportYear.value
+    const res = await api.exportAwardReport(year, { ...detailFilters })
     if (res.type?.includes('application/json')) {
       const errorJson = JSON.parse(await res.text())
       ElMessage.error(errorJson.message || errorJson.msg || '导出失败')
@@ -380,7 +388,7 @@ const exportReport = async () => {
     }
     saveAs(
       new Blob([res], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-      `${reportYear.value || '全部'}年大学生参加省级以上各类竞赛获奖上报汇总.xlsx`
+      `${year || '全部'}年学科竞赛获奖上报汇总.xlsx`
     )
     ElMessage.success('导出成功')
   } catch (e) {
@@ -396,7 +404,7 @@ const buildTrendOption = (months, regSeries, awardSeries) => {
   return {
     title: { text: `近${months.length}个月`, textStyle: { fontSize: 13, color: '#667085' } },
     tooltip: { trigger: 'axis' },
-    legend: { data: ['报名记录', '团队奖项记录'], right: 10, top: 8 },
+    legend: { data: ['报名记录', '已通过团队奖项'], right: 10, top: 8 },
     grid: { left: 48, right: 20, bottom: 35, top: 44 },
     xAxis: {
       type: 'category',
@@ -421,7 +429,7 @@ const buildTrendOption = (months, regSeries, awardSeries) => {
         lineStyle: { color: '#2580BD', width: 2 }
       },
       {
-        name: '团队奖项记录',
+        name: '已通过团队奖项',
         type: 'line',
         symbol: 'diamond',
         symbolSize: 7,
@@ -452,6 +460,7 @@ const normalizeDashboardPayload = (payload) => {
   stats.totalCompetitions = safeNumber(summary.total_competitions)
   stats.totalRegistrations = safeNumber(summary.total_registrations)
   stats.pendingAudits = safeNumber(summary.pending_audits)
+  awardCategories.value = payload.award_categories
   stats.totalAwards = safeNumber(summary.total_awards)
   stats.totalAwardStudents = safeNumber(summary.total_award_students)
   stats.registrationPassRate = safeNumber(summary.registration_pass_rate)
@@ -501,6 +510,7 @@ const fetchStatistics = async ({ showLoading = true, showTrendLoading = false } 
   try {
     const dashboardRes = await api.getStatisticsDashboard({
       months: trendMonthsRange.value,
+      year: reportYear.value,
       include_competition_stats: false,
     })
     if (requestSequence !== statisticsRequestSequence.value) return
@@ -536,6 +546,8 @@ const fetchStatistics = async ({ showLoading = true, showTrendLoading = false } 
     }
   }
 }
+
+watch(reportYear, () => fetchStatistics())
 
 const handleTrendRangeChange = (value) => {
   const monthCount = Number(value)
@@ -616,7 +628,27 @@ onBeforeUnmount(() => {
       </el-col>
     </el-row>
 
-    <p style="color: #606266; margin: 12px 0">已通过获奖学生人次：{{ stats.totalAwardStudents }}；团队奖项与学生人数分别统计，未报名获奖也计入。</p>
+    <section class="award-breakdown" aria-label="按获奖类别统计">
+      <div class="award-year">
+        <span>获奖年份</span>
+        <el-date-picker
+          v-model="reportYear"
+          type="year"
+          aria-label="获奖年份"
+          placeholder="全部获奖年份"
+          value-format="YYYY"
+          clearable
+          style="width: 130px"
+        />
+        <span>按实际获奖时间筛选获奖总数、明细、排名和导出。月度趋势按近 {{ trendMonthsRange }} 个月展示。</span>
+      </div>
+      <div class="award-totals">
+        <span>已通过获奖学生人次 <strong>{{ stats.totalAwardStudents }}</strong></span>
+        <span v-for="row in categoryRows" :key="row.name">
+          {{ row.name }} <strong>{{ row.teams }}</strong> 项 · <strong>{{ row.students }}</strong> 人次
+        </span>
+      </div>
+    </section>
     <el-row :gutter="16" class="chart-row">
       <el-col :xs="24" :sm="12" :md="8">
         <el-card header="竞赛级别分布" shadow="never">
@@ -692,7 +724,7 @@ onBeforeUnmount(() => {
               ref="trendChartRef"
               class="chart-box trend"
               role="img"
-              :aria-label="`近 ${trendMonthsRange} 个月报名记录和团队奖项记录数量趋势。`"
+              :aria-label="`近 ${trendMonthsRange} 个月报名记录和已通过团队奖项数量趋势。`"
             ></div>
             <div v-else class="chart-box trend chart-empty">
               <el-empty :description="`近 ${trendMonthsRange} 个月暂无趋势数据`" :image-size="80" />
@@ -759,19 +791,15 @@ onBeforeUnmount(() => {
                 <span class="college-option-label" :title="item">{{ item }}</span>
               </el-option>
             </el-select>
-            <el-date-picker
-              v-model="reportYear"
-              type="year"
-              placeholder="上报年份（留空全部）"
-              value-format="YYYY"
-              clearable
-              class="filter-item"
-              style="width: 170px"
-            />
+            <span>获奖年份 {{ reportYear || '全部' }}</span>
             <el-button type="primary" :icon="Download" :loading="exportingReport" @click="exportReport">
               导出上报Excel（附件1+附件2+汇总表）
             </el-button>
           </div>
+          <p class="process-note">
+            导出沿用上方获奖年份和当前赛事筛选条件。
+            汇总表按实际获奖类别逐项统计，包含全部级别和学生。附件 1、2 仅列省级及以上的本科生获奖。
+          </p>
           <div class="ranking-heading">
             <div class="ranking-copy">
               <h3>获奖赛事人次排名</h3>
@@ -866,6 +894,30 @@ onBeforeUnmount(() => {
   padding: 20px;
   background-color: #f5f7fa;
   min-height: 100%;
+
+  .award-breakdown {
+    margin-top: 16px;
+    padding: 14px 18px;
+    background: #fff;
+    border: 1px solid #ebeef5;
+    border-radius: 6px;
+    font-size: 14px;
+    color: #606266;
+  }
+
+  .award-year, .award-totals {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+  }
+
+  .award-year span:last-child { font-size: 13px; }
+
+  .award-totals {
+    margin-top: 12px;
+    strong { color: #303133; font-variant-numeric: tabular-nums; }
+  }
 
   .stat-card {
     height: 100%;

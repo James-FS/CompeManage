@@ -44,10 +44,16 @@ func TestAwardExportProjectParticipationMySQL(t *testing.T) {
 		{CompID: configured.ID, ProjectName: "旧获奖记录"},
 	}
 	for i := range awards {
+		awards[i].AwardTime = &start
 		awards[i].Status, awards[i].AwardCategory, awards[i].AwardName, awards[i].AdvisorInfo = "approved", "省级", "一等奖", "[]"
 	}
 	require.NoError(t, db.Create(&awards).Error)
-	rows, err := buildAwardProjectRows(context.Background(), &UserAccessScope{RoleCode: "school_admin"}, "2026", 0)
+	student := models.User{Username: "EXPORT-STUDENT", IdentityType: "student"}
+	require.NoError(t, db.Create(&student).Error)
+	for _, award := range awards {
+		require.NoError(t, db.Create(&models.AwardMember{AwardID: award.ID, StudentID: student.ID, StudentNumber: student.Username}).Error)
+	}
+	rows, err := buildAwardProjectRows(context.Background(), &UserAccessScope{RoleCode: "school_admin"}, awardExportFilter{year: "2026"})
 	require.NoError(t, err)
 	labels := make(map[string]string)
 	for _, row := range rows[2026] {
@@ -185,23 +191,23 @@ func TestAwardExportTemplatesKeepOnlyActualDataRows(t *testing.T) {
 	}
 }
 
-func TestAwardExportGroupsCompetitionYearsWithoutCopyingPreviousData(t *testing.T) {
+func TestAwardExportGroupsAwardYearsWithoutCopyingPreviousData(t *testing.T) {
 	f, err := buildAwardExportWorkbook("students", "", "", map[int][][]interface{}{
-		2025: {{1, "学院", "00123", "张三", "学院", "专业", "旧赛事", "旧项目", "2026-10", "省级", "二等奖", "备注"}},
+		2025: {{1, "学院", "00123", "张三", "学院", "专业", "旧赛事", "旧项目", "2025-10", "省级", "二等奖", "备注"}},
 		2026: {{1, "学院", "00456", "李四", "学院", "专业", "新赛事", "新项目", "2026-10", "国家级", "一等奖", ""}},
 	})
 	require.NoError(t, err)
 	defer f.Close()
 	require.Equal(t, []string{"2025年获奖学生", "2026年获奖学生"}, f.GetSheetList())
 	require.Contains(t, exportCell(t, f, "2025年获奖学生", "A1"), "2025年")
-	require.Equal(t, "2026-10", exportCell(t, f, "2025年获奖学生", "I3"))
+	require.Equal(t, "2025-10", exportCell(t, f, "2025年获奖学生", "I3"))
 	require.Equal(t, "李四", exportCell(t, f, "2026年获奖学生", "D3"))
 	require.Empty(t, exportCell(t, f, "2026年获奖学生", "L3"))
 	require.Empty(t, exportCell(t, f, "2026年获奖学生", "D4"))
 	require.Len(t, f.GetDefinedName(), 4)
 }
 
-func TestAwardExportStudentsUsesCompetitionYearAndFiltersSchoolAwards(t *testing.T) {
+func TestAwardExportStudentsUsesAwardYearAndFiltersSchoolAwards(t *testing.T) {
 	previousDB := database.DB
 	mock := setupAwardDBMock(t)
 	db, err := database.DB.DB()
@@ -209,10 +215,10 @@ func TestAwardExportStudentsUsesCompetitionYearAndFiltersSchoolAwards(t *testing
 	t.Cleanup(func() { db.Close(); database.DB = previousDB })
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT `college` FROM `users`")).WithArgs(1).
 		WillReturnRows(sqlmock.NewRows([]string{"college"}).AddRow("教务处"))
-	date := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	mock.ExpectQuery(`SELECT .*cd.year AS competition_year.*FROM award_members am.*cd.year = \?`).
+	date := time.Date(2025, 10, 1, 0, 0, 0, 0, time.UTC)
+	mock.ExpectQuery(`SELECT .*award_time.* AS award_year.*FROM award_members am.*YEAR\(src.award_time\) = \?`).
 		WithArgs("approved", "1", "2025").WillReturnRows(sqlmock.NewRows([]string{
-		"student_number", "name", "college", "major", "remark", "project_name", "award_level", "award_category", "award_name", "award_time", "comp_name", "competition_year", "submitted_college_name", "comp_college",
+		"student_number", "name", "college", "major", "remark", "project_name", "award_level", "award_category", "award_name", "award_time", "comp_name", "award_year", "submitted_college_name", "comp_college",
 	}).AddRow("00123", "张三", "学院", "专业", "备注", "项目", "国际级金奖", "", "", date, "赛事", 2025, "上报学院", "计算机学院").
 		AddRow("00456", "李四", "学院", "专业", "", "校赛项目", "校赛一等奖", "校赛", "一等奖", date, "赛事", 2025, "上报学院", "计算机学院"))
 	_, w, c := buildGET("/api/award/export/students?year=2025")
@@ -226,7 +232,7 @@ func TestAwardExportStudentsUsesCompetitionYearAndFiltersSchoolAwards(t *testing
 	defer f.Close()
 	require.Contains(t, exportCell(t, f, "获奖学生", "A1"), "2025年")
 	require.Equal(t, "00123", exportCell(t, f, "获奖学生", "C3"))
-	require.Equal(t, "2026-10", exportCell(t, f, "获奖学生", "I3"))
+	require.Equal(t, "2025-10", exportCell(t, f, "获奖学生", "I3"))
 	require.Equal(t, "国家级", exportCell(t, f, "获奖学生", "J3"))
 	require.Equal(t, "金奖", exportCell(t, f, "获奖学生", "K3"))
 	require.Empty(t, exportCell(t, f, "获奖学生", "C4"))
@@ -241,18 +247,18 @@ func TestAwardExportProjectsGroupsMembersAndJoinsTeacherRows(t *testing.T) {
 	t.Cleanup(func() { db.Close(); database.DB = previousDB })
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT `college` FROM `users`")).WithArgs(1).
 		WillReturnRows(sqlmock.NewRows([]string{"college"}).AddRow("教务处"))
-	mock.ExpectQuery(`SELECT .*cd.year AS competition_year.*FROM .awards.*cd.year = \?`).
+	mock.ExpectQuery(`SELECT .*award_time.* AS award_year.*FROM .awards.*YEAR\(src.award_time\) = \?`).
 		WithArgs("approved", "1", "2025").WillReturnRows(sqlmock.NewRows([]string{
-		"id", "project_name", "award_level", "award_category", "award_name", "award_time", "comp_name", "organizer", "competition_year", "participant_type", "comp_college",
+		"id", "project_name", "award_level", "award_category", "award_name", "award_time", "comp_name", "organizer", "award_year", "participant_type", "comp_college",
 	}).AddRow(1, "项目", "省级二等奖", "省级", "二等奖", nil, "赛事", "主办单位", 2025, 2, "计算机学院").
 		AddRow(2, "校赛项目", "校赛一等奖", "校赛", "一等奖", nil, "赛事", "主办单位", 2025, 1, "数学学院").
 		AddRow(3, "国际项目", "国际级金奖", "", "", nil, "国际赛事", "主办单位", 2025, 1, "国际教育学院"))
 	mock.ExpectQuery(`SELECT .* FROM .award_advisor.*award_id IN`).WithArgs(1, 3).
 		WillReturnRows(sqlmock.NewRows([]string{"award_id", "username", "name", "college", "sort"}).
 			AddRow(1, "T2023010", "刘老师", "计算机学院", 0))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT am.award_id, am.name, am.college, am.submitted_college_id, sc.name AS submitted_college_name FROM award_members am LEFT JOIN colleges sc ON sc.id = am.submitted_college_id WHERE am.award_id IN")).WithArgs(1, 3).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT am.award_id, am.name, am.college, am.submitted_college_id, sc.name AS submitted_college_name FROM award_members am LEFT JOIN colleges sc ON sc.id = am.submitted_college_id WHERE (am.award_id IN")).WithArgs(1, 3).
 		WillReturnRows(sqlmock.NewRows([]string{"award_id", "name", "college", "submitted_college_id", "submitted_college_name"}).
-			AddRow(1, "张三", "学院甲", nil, "").AddRow(1, "李四", "学院乙", nil, ""))
+			AddRow(1, "张三", "学院甲", nil, "").AddRow(1, "李四", "学院乙", nil, "").AddRow(3, "王五", "学院丙", nil, ""))
 	_, w, c := buildGET("/api/award/export/projects?year=2025")
 	c.Set("user_id", uint(1))
 	c.Set("role_code", "school_admin")

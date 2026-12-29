@@ -39,6 +39,9 @@ var awardTemplateNotes = []string{
 }
 
 type AwardImportRow struct {
+	individual         bool
+	SplitGroup         string              `json:"split_group,omitempty"`
+	SeparateGroup      string              `json:"separate_group,omitempty"`
 	MemberStudentIDs   *string             `json:"member_student_ids,omitempty"`
 	Track              string              `json:"track,omitempty"`
 	ImportRowKey       string              `json:"import_row_key,omitempty"`

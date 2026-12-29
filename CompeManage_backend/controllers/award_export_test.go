@@ -102,7 +102,7 @@ func TestBuildAwardStudentRowsKeepsTeamMembersTogetherInProjectOrder(t *testing.
 	awardTime := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	columns := []string{
 		"student_number", "name", "college", "major", "remark", "award_id", "project_name", "track",
-		"award_level", "award_category", "award_name", "award_time", "comp_name", "competition_year",
+		"award_level", "award_category", "award_name", "award_time", "comp_name", "award_year",
 		"submitted_college_name", "comp_college",
 	}
 	rows := sqlmock.NewRows(columns).
@@ -111,7 +111,7 @@ func TestBuildAwardStudentRowsKeepsTeamMembersTogetherInProjectOrder(t *testing.
 		AddRow("S003", "丙", "计算机学院", "计算机", "", 20, "同名项目", "", "国家级二等奖", "国家级", "二等奖", awardTime, "同一赛事", 2026, "计算机学院", "广州大学")
 	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY " + awardExportProjectOrder("a") + ", am.id ASC")).WillReturnRows(rows)
 
-	rowsByYear, err := buildAwardStudentRows(context.Background(), &UserAccessScope{RoleCode: "school_admin"}, "", 0)
+	rowsByYear, err := buildAwardStudentRows(context.Background(), &UserAccessScope{RoleCode: "school_admin"}, awardExportFilter{})
 	require.NoError(t, err)
 	require.Len(t, rowsByYear[2026], 3)
 	require.Equal(t, "S001", rowsByYear[2026][0][2])

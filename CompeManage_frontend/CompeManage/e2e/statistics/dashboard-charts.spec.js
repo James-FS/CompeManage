@@ -23,6 +23,12 @@ async function setup(page, opts = {}) {
             total_competitions: 10, total_registrations: 40, pending_audits: 3, total_awards: 8,
             total_award_students: 12, registration_pass_rate: 72.5, summary_archive_rate: 40,
           },
+          award_categories: {
+            国家级: { teams: 2, students: 3 },
+            省部级: { teams: 3, students: 5 },
+            省级: { teams: 2, students: 3 },
+            校级: { teams: 1, students: 1 },
+          },
           distributions: {
             level: [{ name: '校级', value: 4 }, { name: '省级', value: 6 }, { name: '国家级', value: 1 }],
             college: [{ name: '计算机学院', value: 20 }, { name: '数学学院', value: 15 }],
@@ -155,11 +161,29 @@ test('明细翻页独立于获奖排名', async ({ page }) => {
 // ==================== 导出上报三分支 ====================
 
 test('导出上报：成功下载与成功提示', async ({ page }) => {
-  await setup(page)
+  const requests = await setup(page)
+  await page.getByPlaceholder('按赛事名称筛选').fill('程序设计')
+  await page.getByText('按级别筛选', { exact: true }).click()
+  await page.getByRole('option', { name: '国家级' }).click()
+  await page.locator('.el-select').filter({ hasText: '按所属单位筛选' }).click()
+  await page.getByRole('option', { name: '计算机学院' }).click()
+  await expect(page.locator('.award-totals')).toContainText('省部级 3 项 · 5 人次')
+  const year = page.getByPlaceholder('全部获奖年份')
+  const previousYear = String(new Date().getFullYear() - 1)
+  await year.fill(previousYear)
+  await year.press('Enter')
+  await year.blur()
+  for (const endpoint of ['/api/statistics/dashboard', '/api/statistics/dashboard/competitions']) {
+    await expect.poll(() => requests.filter(q => q.pathname === endpoint).at(-1)?.searchParams.get('year')).toBe(previousYear)
+  }
   const downloadEvent = page.waitForEvent('download')
   await page.getByRole('button', { name: /导出上报Excel/ }).click()
   const download = await downloadEvent
-  expect(download.suggestedFilename()).toBe(`${new Date().getFullYear()}年大学生参加省级以上各类竞赛获奖上报汇总.xlsx`)
+  const report = requests.find(url => url.pathname === '/api/award/export/report')
+  expect(Object.fromEntries(report.searchParams)).toEqual({
+    year: previousYear, name: '程序设计', level: '国家级', college: '计算机学院'
+  })
+  expect(download.suggestedFilename()).toBe(`${previousYear}年学科竞赛获奖上报汇总.xlsx`)
   await expect(page.locator('.el-message').filter({ hasText: '导出成功' })).toBeVisible()
 })
 

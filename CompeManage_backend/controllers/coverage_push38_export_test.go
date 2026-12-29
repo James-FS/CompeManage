@@ -46,7 +46,7 @@ func callWithRole(role string, fn func(c *gin.Context), urlStr string) *httptest
 func TestAwardExportCategory_Fallbacks(t *testing.T) {
 	require.Equal(t, "国家级", awardExportCategory("国际级", ""))
 	require.Equal(t, "国家级", awardExportCategory("", "国际级金奖"))
-	require.Equal(t, "省级", awardExportCategory("省部级", ""))
+	require.Equal(t, "省部级", awardExportCategory("省部级", ""))
 	require.Equal(t, "校赛", awardExportCategory("校级", ""))
 	require.Equal(t, "", awardExportCategory("", ""))
 	require.Equal(t, "省级", awardExportCategory("", "省级二等奖"))
