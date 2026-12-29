@@ -1268,7 +1268,8 @@ func PassAwardAudit(c *gin.Context) {
 	auditorID := userIDVal.(uint)
 
 	var reqVersion struct {
-		UpdatedAt *time.Time `json:"update_time"`
+		DuplicateToken string     `json:"duplicate_token"`
+		UpdatedAt      *time.Time `json:"update_time"`
 	}
 	if c.Request.ContentLength != 0 {
 		if err := c.ShouldBindJSON(&reqVersion); err != nil {
@@ -1304,6 +1305,9 @@ func PassAwardAudit(c *gin.Context) {
 	tx := database.DB.WithContext(c.Request.Context()).Begin()
 	if tx.Error != nil {
 		utils.InternalServerError(c, "开启审核事务失败", tx.Error)
+		return
+	}
+	if !checkPassDuplicates(c, tx, scope, []uint{award.ID}, reqVersion.DuplicateToken, false) {
 		return
 	}
 	update := tx.Model(&models.Award{}).Where("id = ? AND status = ? AND update_time = ?", award.ID, "draft", award.UpdatedAt)
@@ -1449,6 +1453,9 @@ func BatchPassAwardAudit(c *gin.Context) {
 	tx := database.DB.WithContext(c.Request.Context()).Begin()
 	if tx.Error != nil {
 		utils.InternalServerError(c, "开启审核事务失败", tx.Error)
+		return
+	}
+	if !checkPassDuplicates(c, tx, scope, req.IDs, "", true) {
 		return
 	}
 	if !requireAwardAuditVersions(c, tx, req.IDs, req.Versions) {

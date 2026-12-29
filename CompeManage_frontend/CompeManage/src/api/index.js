@@ -138,7 +138,7 @@ export const api = {
   auditAwardProofs: (id, data) => put(`/api/award/audit/${id}/proofs`, data, { handleErrorLocally: true }),
   getAwardAuditList: (params) => get('/api/award/audit/list', params),
   getAwardAuditDetail: (id) => get(`/api/award/audit/detail/${id}`),
-  passAwardAudit: (id, updateTime) => put(`/api/award/audit/${id}/pass`, { update_time: updateTime }),
+  passAwardAudit: (id, updateTime, token) => put(`/api/award/audit/${id}/pass`, { update_time: updateTime, duplicate_token: token }, { handleErrorLocally: true }),
   rejectAwardAudit: (id, reason, updateTime) => put(`/api/award/audit/${id}/reject`, { reason, update_time: updateTime }),
   // 2026-12-08：已审核通过的记录可撤回审核（驳回），退回申报人修改后重新提交。
   revokeAwardAudit: (id, reason, updateTime) => put(`/api/award/audit/${id}/revoke`, { reason, update_time: updateTime }),

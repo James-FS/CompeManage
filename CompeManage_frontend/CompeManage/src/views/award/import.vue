@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { Download, Delete, Plus, CircleCheck } from '@element-plus/icons-vue'
-import { ElMessage, ElDialog } from 'element-plus'
+import { ElMessage, ElDialog, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import { saveAs } from 'file-saver'
 import api from '@/api'
@@ -96,6 +96,8 @@ const markRowChanged = (row, key) => {
   row.duplicate = false
   if (row.import_status === 'imported' || row.import_status === 'existing') row.import_row_key = newImportRowKey()
   row.import_status = ''
+  delete row.split_group
+  delete row.separate_group
   row.duplicate_decision = ''
   delete row.merge_award_id
   delete row.merge_version
@@ -551,7 +553,44 @@ const handleFileChange = async file => {
   finally { loading.value = false }
   if (parsed) await previewImport()
 }
-const importPayload = rows => rows.map(({ _rowKey, sequence, comp_year, comp_code, competition, candidates, team_members, possible_duplicates, ...row }) => row)
+const importPayload = rows => rows.map(({ _rowKey, sequence, comp_year, comp_code, competition, candidates, team_members, possible_duplicates, split_group, ...row }) => row)
+const resolveSplit = async (row, combine) => {
+  const group = pendingRows.value.filter(item => item.split_group === row.split_group)
+  const roster = new Map(group.map(item => {
+    const member = item.team_members[0]
+    return [member.student_id, member.name]
+  }))
+  if (roster.size < 2) return previewImport()
+  if (combine && new Set(group.map(item => item.remark || '')).size > 1) {
+    ElMessage.warning('各行备注不同，请先核对并统一备注，再合成团队。')
+    return
+  }
+  const names = [...roster].map(([id, name]) => `${name}（${id}）`).join('、')
+  const choice = combine ? '合成一支团队' : '按个人分别导入'
+  const note = combine ? '合并后按首行的指导老师顺序重新校验，尚未写入数据库。' : '确认这些学生为独立获奖后，将重新校验每行。'
+  try {
+    await ElMessageBox.confirm(`${row.project_name}，${row.award_category}${row.award_name}，共 ${roster.size} 人。\n${names}\n${note}`,
+      '核对分行填写的获奖', { confirmButtonText: choice, cancelButtonText: '取消', type: 'warning', customClass: 'award-split-confirm' })
+  } catch (reason) {
+    if (reason === 'cancel' || reason === 'close') return
+    throw reason
+  }
+  if (combine) {
+    const [first, ...rest] = group
+    markRowChanged(first)
+    first.member_student_ids = [...roster.keys()].join('、')
+    first.import_row_key = newImportRowKey()
+    const removed = new Set(rest.map(item => item._rowKey))
+    tableData.value = tableData.value.filter(item => !removed.has(item._rowKey))
+  } else {
+    for (const item of group) {
+      const token = item.split_group
+      markRowChanged(item)
+      item.separate_group = token
+    }
+  }
+  await previewImport()
+}
 const confirmDuplicate = (row, choice) => {
   const target = row.possible_duplicates.find(award => award.id === choice)
   row.duplicate_decision = target ? 'merge' : choice
@@ -831,12 +870,17 @@ watch(() => route.fullPath, () => {
         <el-table-column label="校验结果" min-width="260">
           <template #default="{ row }">
             <div>{{ row.error }}</div>
-            <template v-if="row.possible_duplicates?.length && !['imported', 'existing'].includes(row.import_status)">
+            <template v-if="row.split_group">
+              <el-button link type="primary" :disabled="loading" @click="resolveSplit(row, true)">合成一支团队</el-button>
+              <el-button link :disabled="loading" @click="resolveSplit(row, false)">按个人分别导入</el-button>
+            </template>
+            <template v-else-if="row.possible_duplicates?.length && !['imported', 'existing'].includes(row.import_status)">
               <div v-for="award in row.possible_duplicates" :key="award.id">
-                <template v-if="award.source === 'supplement' && !award.can_merge">
+                <template v-if="award.source === 'supplement' && !award.can_merge && !award.partial_members">
                   #{{ award.id }} 学生申报不在审核范围内，请联系校级管理员核对。
                 </template>
                 <template v-else>
+                  <strong v-if="award.partial_members">部分成员重合，不能覆盖原记录。</strong>
                   #{{ award.id }} {{ award.source === 'supplement' ? '学生申报' : '已有获奖' }} · {{ award.project_name || '未填项目名' }} · {{ award.track || '未填赛道' }} · {{ award.award_time?.slice(0, 7) }} · {{ award.award_level }} · {{ award.status === 'draft' ? '待审核' : '已通过' }}
                 </template>
               </div>
@@ -933,6 +977,15 @@ watch(() => route.fullPath, () => {
     </el-dialog>
   </div>
 </template>
+<style>
+.award-split-confirm .el-message-box__message {
+  white-space: pre-line;
+  max-height: 50vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+</style>
+
 <style scoped>
 .import-page {
   box-sizing: border-box;

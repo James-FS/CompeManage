@@ -31,6 +31,36 @@ test('负责人快捷通过申报后更新审核状态', async ({ page }) => {
   await expect(row.getByText('已通过', { exact: true })).toBeVisible()
 })
 
+test('快捷审核遇到重合成员时可取消，确认后携带本次核对标识', async ({ page }) => {
+  await setup(page)
+  const bodies = []
+  await page.route('**/api/award/audit/7/pass', async route => {
+    const body = route.request().postDataJSON()
+    bodies.push(body)
+    if (body.duplicate_token === 'checked') {
+      return route.fulfill({ json: { code: 200 } })
+    }
+    return route.fulfill({ status: 409, json: {
+      code: 409, error_type: 'award_duplicate', message: '发现已通过的相同团队', data: { token: 'checked' },
+    } })
+  })
+  await page.goto('/#/award/audit')
+  const row = page.getByRole('row').filter({ hasText: '学生甲' })
+  for (const action of ['暂不通过', '已核实为不同获奖，继续通过']) {
+    await row.getByRole('button', { name: '通过', exact: true }).click()
+    await page.getByRole('button', { name: '确定通过', exact: true }).click()
+    await expect(page.getByText('发现已通过的相同团队')).toBeVisible()
+    await page.getByRole('button', { name: action, exact: true }).click()
+    if (action === '暂不通过') {
+      await expect(row.getByText('待审核', { exact: true })).toBeVisible()
+      expect(bodies).toHaveLength(1)
+    }
+  }
+  await expect(row.getByText('已通过', { exact: true })).toBeVisible()
+  expect(bodies).toHaveLength(3)
+  expect(bodies[2]).toEqual({ ...bodies[1], duplicate_token: 'checked' })
+})
+
 test('审核详情显示每份证明材料并打开所选附件', async ({ page }) => {
   await setup(page)
   const base = '/api/file/download/award_cert/01234567890123456789012345678901_'

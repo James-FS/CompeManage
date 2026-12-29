@@ -17,6 +17,8 @@ import {
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
+import { passAfterReview } from './passAward'
+import { readRequestFailure } from '@/utils/requestFeedback'
 import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 
 const route = useRoute()
@@ -98,7 +100,7 @@ async function fetchDetail() {
 // --- 审核操作 ---
 const showAuditError = (error) => {
   if (error !== 'cancel' && error !== 'close' && !error?.messageShown) {
-    ElMessage.error(error?.message || '审核操作失败，请重试')
+    ElMessage.error(readRequestFailure(error).detail || error?.message || '审核操作失败，请重试')
   }
 }
 
@@ -107,7 +109,7 @@ const handlePass = async () => {
     await ElMessageBox.confirm(`确定通过 ${detail.value.student_name} 的获奖申报吗？`, '通过审核', {
       confirmButtonText: '确定通过', cancelButtonText: '取消', type: 'success',
     })
-    const res = await api.passAwardAudit(awardID, detail.value.update_time)
+    const res = await passAfterReview(awardID, detail.value.update_time)
     if (res.code === 200) {
       detail.value.status = 1
       ElMessage.success('审核已通过')

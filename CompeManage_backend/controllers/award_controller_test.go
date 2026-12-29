@@ -356,8 +356,11 @@ func TestBatchAwardAuditRollbackKeepsDashboardCache(t *testing.T) {
 	t.Cleanup(func() { database.DB = previous })
 	mock := setupUserManageDBMock(t)
 	key := middleware.VersionedCacheKey(t.Context(), middleware.DashboardCache, "overview")
-	for _, audit := range []gin.HandlerFunc{BatchPassAwardAudit, BatchRejectAwardAudit} {
+	for index, audit := range []gin.HandlerFunc{BatchPassAwardAudit, BatchRejectAwardAudit} {
 		mock.ExpectBegin()
+		if index == 0 {
+			expectNoAwardDuplicates(mock)
+		}
 		mock.ExpectExec("UPDATE .awards.").WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectQuery("SELECT .* FROM .awards.").WillReturnError(errors.New("read failed"))
 		mock.ExpectRollback()
@@ -388,6 +391,7 @@ func TestBatchPassAudit_NoEligibleRecords(t *testing.T) {
 	defer mock.ExpectationsWereMet()
 
 	mock.ExpectBegin()
+	expectNoAwardDuplicates(mock)
 	mock.ExpectExec("UPDATE `awards`").
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectRollback()

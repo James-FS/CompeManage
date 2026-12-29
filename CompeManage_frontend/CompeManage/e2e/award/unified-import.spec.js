@@ -59,6 +59,40 @@ async function mockUnified(page, { existing = false } = {}) {
   return submissions
 }
 
+for (const combine of [true, false]) {
+  const choice = combine ? '合成一支团队' : '按个人分别导入'
+  test('跨行导入核对后' + choice, async ({ page }) => {
+    await mockAwardSession(page)
+    const requests = []
+    await page.route('**/api/award/import/unified/preview', async route => {
+      const input = route.request().postDataJSON().rows
+      requests.push(input)
+      const pending = input.length > 1 && !input.every(r => r.separate_group === 'group')
+      const rows = input.map(r => ({
+        ...r, match_status: 'matched', comp_id: 2,
+        team_members: r.member_student_ids.split('、').map(id => ({ student_id: id, name: '成员' + id })),
+        error: pending ? '疑似拆分的团队' : '', split_group: pending ? 'group' : undefined,
+      }))
+      await route.fulfill({ json: { code: 200, data: { rows, import_year: year } } })
+    })
+    await page.goto('/#/award/import-all')
+    await page.locator('input[type=file]').setInputFiles(spreadsheet([['程序设计竞赛'], ['程序设计竞赛']]))
+    await page.getByRole('button', { name: '查看全部明细' }).click()
+    await page.locator('.preview-table').getByRole('button', { name: choice }).first().click()
+    await expect(page.locator('.award-split-confirm')).toContainText('成员000100')
+    await expect(page.locator('.award-split-confirm')).toContainText('成员000101')
+    await page.locator('.award-split-confirm').getByRole('button', { name: choice }).click()
+    await expect.poll(() => requests.length).toBe(2)
+    if (combine) {
+      expect(requests[1]).toHaveLength(1)
+      expect(requests[1][0].member_student_ids).toBe('000100、000101')
+    } else {
+      expect(requests[1].map(r => r.separate_group)).toEqual(['group', 'group'])
+    }
+    await expect(page.locator('.preview-table .el-table__body tbody tr')).toHaveCount(combine ? 1 : 2)
+  })
+}
+
 test('获奖填报列表进入统一导入，不再需要指定赛事', async ({ page }) => {
   await mockAwardSession(page, 'college_admin')
   await page.goto('/#/award/list')
