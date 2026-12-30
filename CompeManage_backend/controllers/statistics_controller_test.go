@@ -138,29 +138,6 @@ func TestCalcPercent(t *testing.T) {
 	}
 }
 
-// ===================== maxInt64 =====================
-
-func TestMaxInt64(t *testing.T) {
-	tests := []struct {
-		name     string
-		a        int64
-		b        int64
-		expected int64
-	}{
-		{name: "a greater", a: 10, b: 5, expected: 10},
-		{name: "b greater", a: 3, b: 7, expected: 7},
-		{name: "equal", a: 5, b: 5, expected: 5},
-		{name: "both negative", a: -3, b: -7, expected: -3},
-		{name: "negative and positive", a: -1, b: 1, expected: 1},
-		{name: "both zero", a: 0, b: 0, expected: 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, maxInt64(tt.a, tt.b))
-		})
-	}
-}
-
 // ===================== GetStatisticsDashboard =====================
 
 func TestGetStatisticsDashboard_Unauthorized(t *testing.T) {

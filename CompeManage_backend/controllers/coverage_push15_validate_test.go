@@ -75,9 +75,11 @@ func TestValidateAwardImportTeams_InvalidMonth(t *testing.T) {
 func TestValidateAwardImportTeams_TeamInconsistent(t *testing.T) {
 	row1 := importRow("S001", "项目A")
 	row2 := importRow("S002", "项目A")
-	row2.AwardName = "二等奖"
-	errorsByTeam := validateAwardImportTeams(emptyLookup(), []AwardImportRow{row1, row2})
-	assert.Contains(t, errorsByTeam[database.AwardProjectKey("项目A")], "同一团队的获奖类别、等级、时间或指导教师不一致")
+	lookup := emptyLookup()
+	lookup.teachers["T001"] = models.User{Username: "T001", Realname: "老师"}
+	row2.AdvisorUsernames = "T001"
+	errorsByTeam := validateAwardImportTeams(lookup, []AwardImportRow{row1, row2})
+	assert.Contains(t, errorsByTeam[database.AwardProjectKey("项目A")], "同一团队同一奖项的指导教师不一致")
 }
 
 func TestValidateAwardImportTeams_HistoryConflict(t *testing.T) {
@@ -314,7 +316,7 @@ func TestValidateAwardRows_HistoryConflict(t *testing.T) {
 	assert.Contains(t, result[0].Error, "历史同名奖项冲突")
 }
 
-func TestValidateAwardRows_ExistingCategoryConflict(t *testing.T) {
+func TestValidateAwardRows_ExistingDifferentCategoryIsIndependent(t *testing.T) {
 	mock := setupRegDBMock(t)
 	defer mock.ExpectationsWereMet()
 
@@ -325,8 +327,9 @@ func TestValidateAwardRows_ExistingCategoryConflict(t *testing.T) {
 
 	result, bad, err := validateAwardRows(database.DB, 1, []AwardImportRow{importRow("S001", "项目A")}, false)
 	assert.NoError(t, err)
-	assert.Equal(t, 1, bad)
-	assert.Contains(t, result[0].Error, "与已有团队的类别、等级或时间冲突")
+	assert.Zero(t, bad)
+	assert.Empty(t, result[0].Error)
+	assert.Zero(t, result[0].AwardID)
 }
 
 func TestValidateAwardRows_DuplicateWithinFile(t *testing.T) {

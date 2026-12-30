@@ -8,8 +8,10 @@ import { saveAs } from 'file-saver'
 import api from '@/api'
 import { post } from '@/utils/request'
 import FileUploadField from '@/components/FileUploadField.vue'
+import AwardComparison from './AwardComparison.vue'
 import RequestIssue from '@/components/RequestIssue.vue'
 import { importFilePolicies } from '@/config/fileUploadPolicies'
+import { awardParticipationOptions } from '@/config/awardOptions'
 import { readRequestFailure, submissionFeedback } from '@/utils/requestFeedback'
 const route = useRoute()
 const importPolicy = importFilePolicies.awardImport
@@ -97,6 +99,7 @@ const markRowChanged = (row, key) => {
   if (row.import_status === 'imported' || row.import_status === 'existing') row.import_row_key = newImportRowKey()
   row.import_status = ''
   delete row.split_group
+  delete row.overlap_group
   delete row.separate_group
   row.duplicate_decision = ''
   delete row.merge_award_id
@@ -212,7 +215,12 @@ const importState = row => {
 }
 const mergeImportResults = (rows, submitted) => {
   const positions = new Map(tableData.value.map((row, index) => [row._rowKey, index + 1]))
-  const resultRows = rows.map((row, index) => ({ ...row, _rowKey: submitted[index]._rowKey, sequence: positions.get(submitted[index]._rowKey) }))
+  const resultRows = rows.map((row, index) => ({
+    ...row,
+    participation_type: row.import_status === 'imported' ? row.participation_type : submitted[index].participation_type,
+    _rowKey: submitted[index]._rowKey,
+    sequence: positions.get(submitted[index]._rowKey),
+  }))
   const updates = new Map(resultRows.map(row => [row._rowKey, row]))
   tableData.value = tableData.value.map(row => updates.get(row._rowKey) || row)
   return resultRows
@@ -256,6 +264,7 @@ const clearRows = () => {
 }
 const baseColumns = [
   { key: 'member_student_ids', label: '成员学号', width: 220 },
+  { key: 'participation_type', label: '团体或个人赛', width: 145, optional: true },
   { key: 'name', label: '学生姓名', width: 120, optional: true },
   { key: 'college', label: '所属单位', width: 220, optional: true },
   { key: 'major', label: '所在专业', width: 200, optional: true },
@@ -515,6 +524,8 @@ const handleFileChange = async file => {
       const item = Object.fromEntries(columns.value.map(c => [c.key, String(row[columnIndexes[c.key]] || '').trim()]))
       const cellAt = index => index < 0 ? undefined : firstSheet[XLSX.utils.encode_cell({ r: usedRange.s.r + i, c: usedRange.s.c + index })]
       item.member_student_ids = excelIdentifier(cellAt(columnIndexes.member_student_ids), item.member_student_ids)
+      const participation = awardParticipationOptions.find(option => option.label === item.participation_type)
+      if (participation) item.participation_type = participation.value
       item.award_month = excelAwardDate(cellAt(columnIndexes.award_month), item.award_month, date1904)
       item.advisor_usernames = excelIdentifier(cellAt(advisorIndex), String(row[advisorIndex] || '').trim())
       item.advisor_colleges = String(row[advisorCollegeIndex] || '').trim()
@@ -553,7 +564,30 @@ const handleFileChange = async file => {
   finally { loading.value = false }
   if (parsed) await previewImport()
 }
-const importPayload = rows => rows.map(({ _rowKey, sequence, comp_year, comp_code, competition, candidates, team_members, possible_duplicates, split_group, ...row }) => row)
+const importPayload = rows => rows.map(({ _rowKey, sequence, comp_year, comp_code, competition, candidates, team_members, possible_duplicates, split_group, overlap_group, ...row }) => row)
+const confirmTeamOverlap = async row => {
+  const token = row.overlap_group
+  const group = pendingRows.value.filter(item => item.overlap_group === token)
+  const rosters = group.map(item => {
+    const members = item.team_members.map(m => `${m.name}（${m.student_id}）`).join('、')
+    return `${item.project_name} · ${item.track || '未填赛道'}\n${members}`
+  })
+  try {
+    await ElMessageBox.confirm(
+      `${row.award_month} · ${row.award_category}${row.award_name}\n${rosters.join('\n\n')}\n请核对每支团队的证明。如有重复，取消后删除重复行。`,
+      '多人团队成员重合',
+      { confirmButtonText: '已核实为不同获奖', cancelButtonText: '取消', type: 'warning', customClass: 'award-split-confirm', autofocus: false },
+    )
+  } catch (reason) {
+    if (reason === 'cancel' || reason === 'close') return
+    throw reason
+  }
+  for (const item of group) {
+    markRowChanged(item)
+    item.separate_group = token
+  }
+  await previewImport()
+}
 const resolveSplit = async (row, combine) => {
   const group = pendingRows.value.filter(item => item.split_group === row.split_group)
   const roster = new Map(group.map(item => {
@@ -579,6 +613,7 @@ const resolveSplit = async (row, combine) => {
     const [first, ...rest] = group
     markRowChanged(first)
     first.member_student_ids = [...roster.keys()].join('、')
+    first.participation_type = 'team'
     first.import_row_key = newImportRowKey()
     const removed = new Set(rest.map(item => item._rowKey))
     tableData.value = tableData.value.filter(item => !removed.has(item._rowKey))
@@ -586,6 +621,7 @@ const resolveSplit = async (row, combine) => {
     for (const item of group) {
       const token = item.split_group
       markRowChanged(item)
+      item.participation_type = 'individual'
       item.separate_group = token
     }
   }
@@ -791,7 +827,7 @@ watch(() => route.fullPath, () => {
           </div>
         </div>
       </template>
-      <el-alert title="一行填写一项团队获奖。成员学号用逗号或顿号分隔，项目名称必填，赛道名称可留空。" type="info" :closable="false" />
+      <el-alert title="一行填写一项获奖，成员学号用逗号或顿号分隔。多人建议团体，只有一名成员时请选择赛制。" type="info" :closable="false" />
       <div v-if="isUnified" class="preview-controls">
         <el-checkbox v-model="onlyErrors" :disabled="loading" @change="currentPage = 1">只看失败行</el-checkbox>
         <el-button :disabled="loading || !filteredRows.some(row => row.error)" @click="exportValidationReport">导出失败名单（{{ filteredRows.filter(row => row.error).length }} 条）</el-button>
@@ -820,6 +856,16 @@ watch(() => route.fullPath, () => {
             <template v-else-if="studentProfileFields.includes(column.key)">
               <div v-for="member in row.team_members" :key="member.student_id">{{ member[column.key] }}</div>
             </template>
+            <el-select
+              v-else-if="column.key === 'participation_type'"
+              v-model="row.participation_type"
+              :placeholder="teamMemberCount([row]) > 1 ? '建议团体' : '请选择赛制'"
+              :disabled="loading"
+              clearable
+              @change="markRowChanged(row)"
+            >
+              <el-option v-for="option in awardParticipationOptions" :key="option.value" v-bind="option" />
+            </el-select>
             <el-select v-else-if="column.key === 'award_category'" v-model="row[column.key]" :disabled="loading" @change="markRowChanged(row)">
               <el-option v-for="category in categories" :key="category" :label="category" :value="category" />
             </el-select>
@@ -851,7 +897,7 @@ watch(() => route.fullPath, () => {
               style="width: 140px; max-width: 100%"
               @change="markRowChanged(row)"
             />
-            <el-input v-else v-model="row[column.key]" :disabled="loading" @input="markRowChanged(row, column.key)" />
+            <el-input v-else v-model="row[column.key]" :aria-label="column.label" :disabled="loading" @input="markRowChanged(row, column.key)" />
           </template>
         </el-table-column>
         <el-table-column align="center" header-align="center" prop="advisor_usernames" label="指导老师" min-width="180">
@@ -870,7 +916,8 @@ watch(() => route.fullPath, () => {
         <el-table-column label="校验结果" min-width="260">
           <template #default="{ row }">
             <div>{{ row.error }}</div>
-            <template v-if="row.split_group">
+            <el-button v-if="row.overlap_group" link type="primary" :disabled="loading" @click="confirmTeamOverlap(row)">核对重合团队</el-button>
+            <template v-else-if="row.split_group">
               <el-button link type="primary" :disabled="loading" @click="resolveSplit(row, true)">合成一支团队</el-button>
               <el-button link :disabled="loading" @click="resolveSplit(row, false)">按个人分别导入</el-button>
             </template>
@@ -882,6 +929,7 @@ watch(() => route.fullPath, () => {
                 <template v-else>
                   <strong v-if="award.partial_members">部分成员重合，不能覆盖原记录。</strong>
                   #{{ award.id }} {{ award.source === 'supplement' ? '学生申报' : '已有获奖' }} · {{ award.project_name || '未填项目名' }} · {{ award.track || '未填赛道' }} · {{ award.award_time?.slice(0, 7) }} · {{ award.award_level }} · {{ award.status === 'draft' ? '待审核' : '已通过' }}
+                  <AwardComparison v-if="award.members" :award="award" :current="row.team_members" />
                 </template>
               </div>
               <el-select :model-value="row.duplicate_decision === 'merge' ? row.merge_award_id : row.duplicate_decision" placeholder="请选择处理方式" :disabled="loading" @change="choice => confirmDuplicate(row, choice)">

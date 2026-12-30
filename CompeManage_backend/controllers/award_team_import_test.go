@@ -54,6 +54,11 @@ func TestTeamAwardImportMySQL(t *testing.T) {
 	require.Len(t, preview.Rows[0].TeamMembers, 2)
 	require.Equal(t, "学生0001", preview.Rows[0].TeamMembers[0].Name)
 	require.Contains(t, preview.Rows[3].StudentError, "9999")
+	require.Contains(t, preview.Rows[2].Error, "请选择团体或个人赛")
+	conflicting := rows[0]
+	conflicting.ParticipationType = "individual"
+	require.Contains(t, invoke(PreviewAwardImport, []AwardImportRow{conflicting}).Rows[0].Error, "恰好有一名")
+	rows[2].ParticipationType = "team"
 	require.NoError(t, db.First(&comp, comp.ID).Error)
 	require.False(t, comp.AwardTracksEnabled)
 	failed := invoke(ImportAward, rows[3:])
@@ -73,6 +78,7 @@ func TestTeamAwardImportMySQL(t *testing.T) {
 	require.Equal(t, "创新赛道", awards[1].Track)
 	require.Empty(t, awards[2].ProjectName)
 	require.Empty(t, awards[2].Track)
+	require.Equal(t, "team", awards[2].ParticipationType)
 	for i, expected := range [][]string{{"0001", "0002"}, {"0003", "0004"}, {"0005"}} {
 		var actual []string
 		for _, member := range awards[i].Members {

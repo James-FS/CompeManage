@@ -268,26 +268,54 @@ func GetSummaryDetail(c *gin.Context) {
 		}
 	}
 
-	// 4. 统计参赛人数 (status=1 表示审核通过)
-	participantCount := int64(0)
-	_ = database.DB.WithContext(c.Request.Context()).Table("reg_members").
-		Joins("JOIN registers ON registers.id = reg_members.reg_id").
-		Where("registers.comp_id = ? AND registers.status = ?", compID, 1).
-		Count(&participantCount).Error
+	// 总结覆盖整届赛事，普通报名名单与补录申报分开。
+	db := database.DB.WithContext(c.Request.Context())
+	ordinary := func() *gorm.DB {
+		return db.Model(&models.Register{}).Where("registers.comp_id = ? AND registers.status IN ?", compID, []int{1, 4}).
+			Where("registers.supplement_time IS NULL").
+			Joins("LEFT JOIN reg_members ON reg_members.reg_id = registers.id")
+	}
+	var roster struct{ Participants, Missing int64 }
+	if err := ordinary().Select(`COUNT(DISTINCT NULLIF(TRIM(reg_members.username), '')) AS participants,
+		COUNT(CASE WHEN NULLIF(TRIM(reg_members.username), '') IS NULL THEN 1 END) AS missing`).Scan(&roster).Error; err != nil {
+		utils.InternalServerError(c, "查询参赛人数失败", err)
+		return
+	}
 
 	// 5. 统计获奖情况
 	var awardStats []AwardStatItem
-	awardTotal := int64(0) //
-	_ = database.DB.WithContext(c.Request.Context()).Model(&models.Award{}).
-		Select("award_level as level, count(*) as count, MIN(level_rank) as level_rank").
-		Where("comp_id = ?", compID).
-		Group("award_level").
-		Order("level_rank asc").
-		Scan(&awardStats).Error
+	ids := countedAwardIDs(db, "").Where("src.comp_id = ?", compID)
+	if err := db.Model(&models.Award{}).
+		Select(awardLevelSQL+" AS level, COUNT(*) AS count, MIN(level_rank) AS level_rank").
+		Where("awards.id IN (?)", ids).
+		Group("level").Order("level_rank, level").
+		Scan(&awardStats).Error; err != nil {
+		utils.InternalServerError(c, "查询总结获奖统计失败", err)
+		return
+	}
 
 	// 计算获奖总数
+	var awardTotal int64
 	for _, stat := range awardStats {
 		awardTotal += stat.Count
+	}
+	var awardPeople struct{ Appearances, Students, InRoster, Missing int64 }
+	if awardTotal > 0 {
+		rosterMembers := ordinary().Distinct("reg_members.username").Where("NULLIF(TRIM(reg_members.username), '') IS NOT NULL")
+		if err := db.Model(&models.Award{}).Where("awards.id IN (?)", ids).
+			Joins(dashboardMemberJoin).
+			Joins("LEFT JOIN (?) roster ON roster.username = award_members.student_number", rosterMembers).
+			Select(`COUNT(award_members.id) AS appearances, COUNT(DISTINCT award_members.student_id) AS students,
+				COUNT(DISTINCT roster.username) AS in_roster, COUNT(CASE WHEN roster.username IS NULL THEN 1 END) AS missing`).
+			Scan(&awardPeople).Error; err != nil {
+			utils.InternalServerError(c, "查询总结获奖人数失败", err)
+			return
+		}
+	}
+	var notAwarded *int64
+	if roster.Participants > 0 && roster.Missing == 0 && awardPeople.Missing == 0 {
+		count := roster.Participants - awardPeople.InRoster
+		notAwarded = &count
 	}
 
 	// 6. 格式化时间范围和名称
@@ -340,23 +368,26 @@ func GetSummaryDetail(c *gin.Context) {
 		caps["can_edit_summary"] = false
 	}
 	utils.Success(c, gin.H{
-		"capabilities":      caps,
-		"comp_id":           comp.ID,
-		"comp_name":         comp.CompName,
-		"organizer":         comp.Organizer,
-		"undertaker":        comp.Undertaker,
-		"college_info":      gin.H{"name": collegeName},
-		"manager":           managerName,
-		"time_range":        timeRange,
-		"participant_count": participantCount,
-		"award_total":       awardTotal,
-		"award_stats":       awardStats,
-		"expense_total":     expenseTotal,
-		"expenses":          expenses,
-		"summary_content":   summaryContent,
-		"attachments":       attachments,
-		"file_count":        len(attachments),
-		"summary_status":    status,
+		"capabilities":        caps,
+		"comp_id":             comp.ID,
+		"comp_name":           comp.CompName,
+		"organizer":           comp.Organizer,
+		"undertaker":          comp.Undertaker,
+		"college_info":        gin.H{"name": collegeName},
+		"manager":             managerName,
+		"time_range":          timeRange,
+		"participant_count":   roster.Participants,
+		"award_total":         awardTotal,
+		"award_appearances":   awardPeople.Appearances,
+		"award_student_count": awardPeople.Students,
+		"not_awarded_count":   notAwarded,
+		"award_stats":         awardStats,
+		"expense_total":       expenseTotal,
+		"expenses":            expenses,
+		"summary_content":     summaryContent,
+		"attachments":         attachments,
+		"file_count":          len(attachments),
+		"summary_status":      status,
 	})
 }
 

@@ -40,10 +40,11 @@ test('真实模板下载 → 匹配校验 → 部分导入 → 失败导出重�
   expect(header).not.toContain('赛事编号')
   expect(example[0]).toBe('示例')
   expect(example[header.indexOf('成员学号')]).toBe('001234、001235、001236')
+  expect(example[header.indexOf('团体或个人赛')]).toBe('团体')
   const values = [
-    [1, fixture.competitions[0].comp_name, '000101、000102', '真实同名项目', '算法赛道', '2026-10', '省级', '金奖', 'T0001', ''],
-    [2, fixture.competitions[1].comp_name, '000101', '真实同名项目', '算法赛道', '2026-10', '省级', '金奖', 'T0001', ''],
-    [3, fixture.competitions[0].comp_name, '999999', '真实同名项目', '算法赛道', '2026-10', '省级', '金奖', 'T0001', ''],
+    [1, fixture.competitions[0].comp_name, '000101、000102', '真实同名项目', '算法赛道', '2026-10', '省级', '金奖', 'T0001', '', '团体'],
+    [2, fixture.competitions[1].comp_name, '000101', '真实同名项目', '算法赛道', '2026-10', '省级', '金奖', 'T0001', '', '团体'],
+    [3, fixture.competitions[0].comp_name, '999999', '真实同名项目', '算法赛道', '2026-10', '省级', '金奖', 'T0001', '', '个人'],
   ]
   book.Sheets['获奖名单'] = XLSX.utils.aoa_to_sheet([header, example, ...values])
   const file = buffer => ({ name: '真实联调获奖.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer })
@@ -92,7 +93,7 @@ test('真实模板下载 → 匹配校验 → 部分导入 → 失败导出重�
   await dialog.getByRole('button', { name: '完成编辑' }).click()
   await page.getByRole('button', { name: '确认跳过 1 条重复记录' }).click()
   await page.goto(`/#/award/detail/${fixture.competitions[0].id}`)
-  await expect(page.getByText('2 个团队项目 · 3 名获奖学生')).toBeVisible()
+  await expect(page.getByText('2 项 · 3 获奖人次 · 2 名获奖学生')).toBeVisible()
   await expect(page.getByRole('cell', { name: '算法赛道', exact: true })).toHaveCount(2)
   await page.locator('.toolbar').getByText('赛道名称', { exact: true }).click()
   const trackRequest = page.waitForRequest(req => new URL(req.url()).searchParams.get('track') === '算法赛道')

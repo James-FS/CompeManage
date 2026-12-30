@@ -13,6 +13,13 @@ import { api } from './index'
 
 const lastUrl = (mock) => mock.mock.calls[0][0]
 
+it('证明下载区分管理名单、全年度统计和指定年度统计', () => {
+  const base = '/api/award/attachments/download?comp_id=3'
+  expect(api.awardAttachmentsDownloadUrl({ compId: 3 })).toBe(base)
+  expect(api.awardAttachmentsDownloadUrl({ compId: 3, awardYear: '' })).toBe(base + '&award_year=')
+  expect(api.awardAttachmentsDownloadUrl({ compId: 3, awardYear: '2026' })).toBe(base + '&award_year=2026')
+})
+
 function runCases(cases) {
   for (const { name, invoke, mock, url } of cases) {
     it(name, async () => {

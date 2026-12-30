@@ -298,7 +298,7 @@ func TestGetCompetitionList_StatusBranches(t *testing.T) {
 func TestGetStatisticsDashboard_CacheHit(t *testing.T) {
 	rdb := ensureRedisForUserList(t)
 
-	cacheKey := middleware.VersionedCacheKey(t.Context(), middleware.DashboardCache, "v7:5:school_admin:0:m6:y")
+	cacheKey := middleware.VersionedCacheKey(t.Context(), middleware.DashboardCache, "v9:5:school_admin:0:m6:y")
 	rdb.Set(t.Context(), cacheKey, `{"total_competitions":7}`, 0)
 
 	_, w, c := buildGET("/api/statistics/dashboard")
@@ -315,7 +315,7 @@ var _ = gin.H{}
 func TestSubmitDeclarationInvalidatesDashboard(t *testing.T) {
 	ctx := t.Context()
 	rdb := ensureRedisForUserList(t)
-	const suffix = "v7:1:school_admin:0:m6:y"
+	const suffix = "v9:1:school_admin:0:m6:y"
 	oldKey := middleware.VersionedCacheKey(ctx, middleware.DashboardCache, suffix)
 	require.NoError(t, rdb.Set(ctx, oldKey, "{}", time.Minute).Err())
 	mock := setupUserManageDBMock(t)
@@ -351,17 +351,21 @@ func TestDashboardDoesNotCacheFailedMetrics(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"total", "pending", "passed"}).AddRow(1, 1, 0))
 	mock.ExpectQuery("SELECT COUNT.*declare_status.* FROM .comp_declarations.").
 		WillReturnError(errors.New("temporary database error"))
-	count("awards")
+	mock.ExpectQuery("SELECT COUNT.* AS claims.* AS proofs FROM .awards.").
+		WillReturnRows(sqlmock.NewRows([]string{"claims", "proofs"}).AddRow(1, 0))
 	mock.ExpectQuery("SELECT COUNT.* FROM .awards.").
 		WillReturnRows(sqlmock.NewRows([]string{"teams", "students"}).AddRow(1, 2))
-	count("summaries")
+	mock.ExpectQuery("SELECT COUNT.*DISTINCT.*award_members.*student_id.*").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+	mock.ExpectQuery("SELECT COUNT.* AS ended.* AS archived FROM .comp_directories.").
+		WillReturnRows(sqlmock.NewRows([]string{"ended", "archived"}).AddRow(1, 1))
 
 	_, w, c := buildGET("/api/statistics/dashboard")
 	c.Set("user_id", uint(1))
 	c.Set("role_code", "school_admin")
 	GetStatisticsDashboard(c)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
-	_, value := middleware.ReadVersionedCache(t.Context(), middleware.DashboardCache, "v7:1:school_admin:0:m6:y")
+	_, value := middleware.ReadVersionedCache(t.Context(), middleware.DashboardCache, "v9:1:school_admin:0:m6:y")
 	require.Empty(t, value)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

@@ -168,9 +168,7 @@ func TestGetSummaryDetail_Forbidden(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "无权查看")
 }
 
-func TestGetSummaryDetail_Success_NoSummary(t *testing.T) {
-	mock := setupSummaryDBMock(t)
-	defer mock.ExpectationsWereMet()
+func expectSummaryWithoutArchive(mock sqlmock.Sqlmock) {
 
 	mock.ExpectQuery("SELECT \\* FROM `comp_directories` .+ `comp_directories`.`delete_time`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "college_id", "comp_name", "organizer", "undertaker"}).
@@ -194,18 +192,46 @@ func TestGetSummaryDetail_Success_NoSummary(t *testing.T) {
 	mock.ExpectQuery("SELECT \\* FROM `summaries` .+ comp_id").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
-	// 参赛人数统计
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `reg_members`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+}
+
+func TestGetSummaryDetail_QueryErrors(t *testing.T) {
+	for _, part := range []string{"报名", "获奖"} {
+		t.Run(part, func(t *testing.T) {
+			mock := setupSummaryDBMock(t)
+			expectSummaryWithoutArchive(mock)
+			q := mock.ExpectQuery("SELECT COUNT.*DISTINCT.*username.*FROM `registers`")
+			if part == "报名" {
+				q.WillReturnError(fmt.Errorf("registration statistics read failed"))
+			} else {
+				q.WillReturnRows(sqlmock.NewRows([]string{"participants", "missing"}).AddRow(1, 0))
+				mock.ExpectQuery("SELECT CASE .* FROM `awards` .*src.status IN .*src.comp_id").WillReturnError(fmt.Errorf("award statistics read failed"))
+			}
+			_, w, c := buildGET("/api/summary/1")
+			c.Params = []gin.Param{{Key: "id", Value: "1"}}
+			c.Set("user_id", uint(1))
+			GetSummaryDetail(c)
+			assert.NoError(t, mock.ExpectationsWereMet())
+			assert.Equal(t, http.StatusInternalServerError, w.Code)
+			assert.NotContains(t, w.Body.String(), "award_total")
+		})
+	}
+}
+
+func TestGetSummaryDetail_Success_NoSummary(t *testing.T) {
+	mock := setupSummaryDBMock(t)
+	expectSummaryWithoutArchive(mock)
+	mock.ExpectQuery("SELECT COUNT.*DISTINCT.*username.*FROM `registers`").
+		WillReturnRows(sqlmock.NewRows([]string{"participants", "missing"}).AddRow(0, 0))
 
 	// 获奖统计
-	mock.ExpectQuery("SELECT .+ FROM `awards` .+ `awards`.`comp_id`").
+	mock.ExpectQuery("SELECT CASE .* FROM `awards` .*src.status IN .*src.comp_id").
 		WillReturnRows(sqlmock.NewRows([]string{"level", "count", "level_rank"}))
 
 	_, w, c := buildGET("/api/summary/detail/1")
 	c.Params = []gin.Param{{Key: "id", Value: "1"}}
 	c.Set("user_id", uint(1))
 	GetSummaryDetail(c)
+	assert.NoError(t, mock.ExpectationsWereMet())
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "测试赛事")

@@ -7,6 +7,7 @@ const DETAIL = {
   comp_name: '总结测试赛事', organizer: '主办方', undertaker: '承办方',
   college_info: { name: '计算机学院' }, manager: '何老师', time_range: '2026-01 ~ 2026-03',
   participant_count: 120,
+  award_total: 3,
   award_stats: [{ level: '一等奖', count: 3 }],
   expenses: [],
   summary_content: '',
@@ -67,6 +68,8 @@ test('详情回显（附件三种形态/默认经费行）并保存草稿', asyn
 
   // 基础信息回显
   await expect(page.getByText('总结测试赛事')).toBeVisible()
+  await expect(page.getByText('整届获奖总数：3 项')).toBeVisible()
+  await expect(page.getByText('普通报名已通过：120 人')).toBeVisible()
   await expect(page.getByText('何老师')).toBeVisible()
 
   // 附件三种形态解析：字符串取下划线后名字；对象取 name；对象无 name 取 url 尾段下划线后
@@ -149,14 +152,36 @@ test('新增附件随保存上传；取消确认框不保存', async ({ page }) 
   expect(state.saved.attachments.some((a) => a.url === 'http://mock/new_附件.docx')).toBe(true)
 })
 
-test('上传响应缺 url 时不计入附件', async ({ page }) => {
-  const state = await setup(page, { uploadMissingUrl: true })
+test('上传响应缺 url 时阻止保存，重试成功才写入附件', async ({ page }) => {
+  const options = { uploadMissingUrl: true }
+  const state = await setup(page, options)
   await page.getByPlaceholder('请填写本次赛事的组织情况、成效、存在问题及改进建议...').fill('附件缺失场景。')
   await page.locator('input[type=file]').setInputFiles({
     name: '附件.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('doc'),
   })
   await page.getByRole('button', { name: '保存草稿' }).click()
   await confirmMessageBox(page, '确定')
+  await expect(page.getByText(/服务器没有返回文件地址/).first()).toBeVisible()
+  expect(state.saved).toBeUndefined()
+  options.uploadMissingUrl = false
+  await page.getByRole('button', { name: '保存草稿' }).click()
+  await confirmMessageBox(page, '确定')
   await expect.poll(() => state.saved).toBeTruthy()
-  expect(state.saved.attachments.some((a) => a.url === 'http://mock/new_附件.docx')).toBe(false)
+  expect(state.uploads).toBe(2)
+  expect(state.saved.attachments.some((a) => a.url === 'http://mock/new_附件.docx')).toBe(true)
+})
+
+test('赛事总结统计失败不显示假零值，重试加载整届项目数', async ({ page }) => {
+  await setup(page)
+  await expect(page.getByText('总结测试赛事')).toBeVisible()
+  let canRead = false
+  await page.route('**/api/summary/7', route => canRead
+    ? route.fulfill({ json: { code: 200, data: DETAIL } })
+    : route.fulfill({ status: 500, json: { code: 500 } }))
+  await page.goto('/#/summary/summary/view/7')
+  await expect(page.locator('.summary-detail-container .request-issue')).toBeVisible()
+  await expect(page.locator('.summary-detail-container .stat-card')).toHaveCount(0)
+  canRead = true
+  await page.getByRole('button', { name: '重新加载' }).click()
+  await expect(page.locator('.stat-card').filter({ hasText: '整届获奖总数' })).toContainText('3 项')
 })

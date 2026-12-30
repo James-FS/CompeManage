@@ -27,11 +27,11 @@ const awardTimeHeader = "获奖时间（20XX-XX）"
 var awardTimeHeaderAliases = []string{awardTimeHeader, "获奖时间（年/月）", "获奖时间（年/月/日）", "获奖时间"}
 
 var awardImportHeaders = []string{"序号", "学号", "学生姓名", "所属单位", "所在专业", "参赛项目名称", awardTimeHeader, "获奖类别", "获奖等级", "指导教师工号", "指导教师所在学院", "备注"}
-var awardTemplateHeaders = []string{"序号", "成员学号", "参赛项目名称", "赛道名称", awardTimeHeader, "获奖类别", "获奖等级", "指导教师工号", "备注"}
+var awardTemplateHeaders = []string{"序号", "成员学号", "参赛项目名称", "赛道名称", awardTimeHeader, "获奖类别", "获奖等级", "指导教师工号", "备注", "团体或个人赛"}
 var awardTemplateNotes = []string{
 	"说明：1. 获奖类别：校级（也可填校赛）、省级、省部级、国家级、国际级；国际级统一保存为国家级。",
 	"2. 获奖等级：指特等奖、一等奖、二等奖、三等奖，冠军（金奖）等同于一等奖，亚军（银奖）等同于二等奖，季军（铜奖）等同于三等奖。如冠亚季军、金银铜奖从一等奖获奖者中决出，则按一等奖计算。",
-	"3. 每行填写一项团队获奖。多名成员的学号用逗号或顿号分隔。序号为“示例”的行可保留或删除，上传时会自动跳过。",
+	"3. 每行填写一项获奖。多名成员的学号用逗号或顿号分隔，建议填团体。只有一名成员时请选择个人或团体。上传时跳过示例行。",
 	"4. 获奖时间按 20XX-XX 填写，例如 2026-10；也接受 2026.10，日期版模板中的 2026-10-15 可导入并按月份保存。",
 	"5. 学生姓名、所属单位和所在专业由系统按学号填充。",
 	"6. 指导教师只需填写教职工工号；教师、赛事负责人、专家、院负责人和校负责人均可担任指导教师。多人可用逗号、空格、顿号或分号分隔，系统按工号自动获取姓名和学院，无需填写教师所在学院；不填表示无指导教师。",
@@ -39,8 +39,9 @@ var awardTemplateNotes = []string{
 }
 
 type AwardImportRow struct {
-	individual         bool
+	ParticipationType  string              `json:"participation_type"`
 	SplitGroup         string              `json:"split_group,omitempty"`
+	OverlapGroup       string              `json:"overlap_group,omitempty"`
 	SeparateGroup      string              `json:"separate_group,omitempty"`
 	MemberStudentIDs   *string             `json:"member_student_ids,omitempty"`
 	Track              string              `json:"track,omitempty"`
@@ -492,10 +493,12 @@ func newAwardTemplateLayout(headers, notes []string) *excelize.File {
 	noteID, _ := f.NewStyle(&excelize.Style{Alignment: &excelize.Alignment{Horizontal: "left", WrapText: true, Vertical: "center"}, Font: &excelize.Font{Family: "宋体", Size: 12, Color: "000000"}})
 	widths := map[string]float64{"序号": 7, "学号": 15, "学生姓名": 12, "所属单位": 23, "所在专业": 21, "参赛项目名称": 38, awardTimeHeader: 18, "获奖类别": 13, "获奖等级": 13, "指导教师工号": 24, "备注": 14, "赛事名称": 38, "赛事年份": 13, "赛事编号": 18}
 	widths["成员学号"], widths["赛道名称"] = 35, 22
+	widths["团体或个人赛"] = 16
 	example := map[string]string{
 		"序号": "示例", "赛事名称": "示例赛事", "成员学号": "001234、001235、001236",
 		"参赛项目名称": "智能小车", "赛道名称": "创新赛道", awardTimeHeader: "2026-10",
 		"获奖类别": "省级", "获奖等级": "一等奖", "指导教师工号": "001001、001002", "备注": "示例行，可删除",
+		"团体或个人赛": "团体",
 	}
 	for i, h := range headers {
 		col, _ := excelize.ColumnNumberToName(i + 1)
@@ -684,8 +687,9 @@ func parseAwardSheet(rows [][]string) ([]AwardImportRow, error) {
 		members := value("成员学号")
 		if team {
 			r.MemberStudentIDs, r.Track = &members, value("赛道名称")
+			r.ParticipationType = value("团体或个人赛")
 		}
-		if members == "" && r.Track == "" && r.StudentNumber == "" && r.Name == "" && r.ProjectName == "" && r.Category == "" && r.AwardName == "" && r.College == "" && r.Major == "" && r.AwardMonth == "" && r.AdvisorUsernames == "" && r.AdvisorColleges == "" && r.Remark == "" && r.CompName == "" && r.CompYear == "" && r.CompCode == "" {
+		if members == "" && r.Track == "" && r.ParticipationType == "" && r.StudentNumber == "" && r.Name == "" && r.ProjectName == "" && r.Category == "" && r.AwardName == "" && r.College == "" && r.Major == "" && r.AwardMonth == "" && r.AdvisorUsernames == "" && r.AdvisorColleges == "" && r.Remark == "" && r.CompName == "" && r.CompYear == "" && r.CompCode == "" {
 			continue
 		}
 		result = append(result, r)
@@ -747,9 +751,7 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 	validationStarted := time.Now()
 	result := append([]AwardImportRow(nil), input...)
 	bad := 0
-	groups := map[string]AwardImportRow{}
-	advisorResolveCache := map[string][]models.AdvisorInfo{}
-	teamErrors := validateAwardImportTeams(lookup, input)
+	teamErrors := validateAwardImportTeams(lookup, result)
 	for i := range result {
 		r := &result[i]
 		r.Error = ""
@@ -760,7 +762,6 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 		r.RegID = nil
 		r.AwardID = 0
 		r.NeedsProjectKey = false
-		r.Resolved = nil
 		r.StudentNumber = strings.TrimSpace(r.StudentNumber)
 		r.StudentError = ""
 		user, found := lookup.users[r.StudentNumber]
@@ -771,11 +772,6 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 		if !found && r.StudentNumber != "" {
 			r.StudentError = "学号不存在或不是学生账号"
 		}
-		r.ProjectName = strings.TrimSpace(r.ProjectName)
-		r.AwardMonth = strings.TrimSpace(r.AwardMonth)
-		r.AwardName = strings.TrimSpace(r.AwardName)
-		r.AdvisorUsernames = normalizeAdvisorList(r.AdvisorUsernames)
-		r.AdvisorColleges = normalizeAdvisorList(r.AdvisorColleges)
 		if r.RowNumber == 0 {
 			r.RowNumber = i + 1
 		}
@@ -788,52 +784,14 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 			fail("参赛项目名称不能为空")
 			continue
 		}
-		if r.StudentNumber == "" || r.AwardMonth == "" || r.AwardName == "" {
+		if r.StudentNumber == "" {
 			fail("学号、获奖时间和等级不能为空")
 			continue
 		}
-		if utf8.RuneCountInString(r.ProjectName) > 255 || utf8.RuneCountInString(r.AwardName) > 100 || len(r.StudentNumber) > 50 || utf8.RuneCountInString(r.Remark) > 2000 {
+		if len(r.StudentNumber) > 50 || utf8.RuneCountInString(r.Remark) > 2000 {
 			fail("项目、奖项、学号或备注超出长度限制")
 			continue
 		}
-		category, err := normalizeAwardCategory(r.Category)
-		if err != nil {
-			fail(err.Error())
-			continue
-		}
-		r.Category = category
-		awardName, err := normalizeAwardName(r.AwardName)
-		if err != nil {
-			fail(err.Error())
-			continue
-		}
-		r.AwardName = awardName
-		awardDate, err := parseAwardImportDate(r.AwardMonth)
-		if err != nil {
-			fail(err.Error())
-			continue
-		}
-		r.AwardMonth = awardDate.Format("2006-01")
-		if r.AdvisorUsernames != "" {
-			cacheKey := r.AdvisorUsernames + "\x00" + r.AdvisorColleges
-			if pairs, ok := advisorResolveCache[cacheKey]; ok {
-				r.Resolved = pairs
-			} else {
-				pairs, err := resolveAwardAdvisorsWithLookup(r.AdvisorUsernames, r.AdvisorColleges, lookup.teacher)
-				if err != nil {
-					fail(err.Error())
-					continue
-				}
-				advisorResolveCache[cacheKey] = pairs
-				r.Resolved = pairs
-			}
-		}
-		key := database.AwardProjectKey(r.ProjectName)
-		if first, ok := groups[key]; ok && (first.Category != r.Category || first.AwardName != r.AwardName || first.AwardMonth != r.AwardMonth || first.AdvisorUsernames != r.AdvisorUsernames) {
-			fail("同一团队的获奖类别、等级、时间或指导教师不一致")
-			continue
-		}
-		groups[key] = *r
 		if !found {
 			fail(r.StudentError)
 			continue
@@ -850,88 +808,29 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 			}
 		}
 
-		awards := append([]models.Award(nil), lookup.awards[key]...)
-		awards = append(awards, lookup.legacyAwards[r.ProjectName]...)
-		if len(awards) > 1 {
-			fail("历史同名奖项冲突，请校级管理员先更正项目名称")
-			continue
-		}
+		awards := lookup.matchingLegacyAwards(*r)
 		if len(awards) == 1 {
 			a := awards[0]
 			r.AwardID = a.ID
-			r.NeedsProjectKey = a.ProjectKey == nil
-			month := ""
-			existingAwardName, nameErr := normalizeAwardName(a.AwardName)
-			if nameErr != nil {
-				existingAwardName = a.AwardName
-			}
-			if a.AwardTime != nil {
-				month = a.AwardTime.Format("2006-01")
-			}
-			existingCategory, _ := normalizeAwardCategory(a.AwardCategory)
-			if existingCategory != r.Category || existingAwardName != r.AwardName || month != r.AwardMonth {
-				fail("与已有团队的类别、等级或时间冲突，请先更正团队奖项")
-				continue
-			}
-			if r.AdvisorUsernames != "" {
-				var stored []models.AdvisorInfo
-				_ = json.Unmarshal([]byte(a.AdvisorInfo), &stored)
-				storedKeys := make([]string, 0, len(stored))
-				allKeyed := len(stored) > 0
-				for _, adv := range stored {
-					if strings.TrimSpace(adv.Username) == "" {
-						allKeyed = false
-					}
-					key := strings.TrimSpace(adv.Username)
-					if key == "" {
-						key = strings.TrimSpace(adv.Name)
-					}
-					if key != "" {
-						storedKeys = append(storedKeys, key)
-					}
-				}
-				// 仅当历史数据均为工号键时才比对；旧自由文本数据不拦截，交由编辑维护
-				if allKeyed && strings.Join(storedKeys, " ") != r.AdvisorUsernames {
-					fail("与已有团队的指导教师不一致，请先更正团队奖项")
-					continue
-				}
-			}
-			if a.Status != "approved" {
-				fail("该团队已有待审核或驳回奖项，不能通过导入覆盖")
-				continue
-			}
-			// 2026-11-30 map 结构改为 studentID -> projectKey -> awardID
-			// 检查该学生是否在 a.ID 这个 Award 里（遍历所有 project_key）
+			// 逐人接口不改写成员已明确的团队、申报或评审名单。
 			for _, byProject := range lookup.memberships[user.ID] {
 				if byProject[a.ID] {
 					r.Existing = true
 					break
 				}
 			}
-		}
-		excludedAwardID := uint(0)
-		if r.Existing {
-			excludedAwardID = r.AwardID
-		}
-		// 2026-11-30 修改：按项目维度（project_key）检查，同赛事不同项目可多条。
-		// 旧逻辑按赛事维度（跨项目）拦截，导致一人多项目/多赛道被拒。
-		pk := database.AwardProjectKey(r.ProjectName)
-		otherMembership := false
-		for awardID := range lookup.memberships[user.ID][pk] {
-			if awardID != excludedAwardID {
-				otherMembership = true
-				break
+			if a.ImportRowKey != nil || a.Source != "import" {
+				if !r.Existing {
+					fail("已有同名团队奖项，请使用团队模板核对成员")
+				}
+				continue
 			}
-		}
-		if otherMembership {
-			fail("该学生在本项目已有其他获奖记录")
-			continue
+			r.NeedsProjectKey = a.ProjectKey == nil
 		}
 	}
-	// 同一赛事按学生和项目去重，保留每组第一条通过校验的记录。
 	type studentProject struct {
-		studentID  uint
-		projectKey string
+		studentID uint
+		award     legacyAwardGroup
 	}
 	seen := make(map[studentProject]struct{}, len(result))
 	for i := range result {
@@ -939,38 +838,12 @@ func validateAwardRows(tx *gorm.DB, compID uint, input []AwardImportRow, require
 		if row.Error != "" {
 			continue
 		}
-		key := studentProject{studentID: row.UserID, projectKey: database.AwardProjectKey(row.ProjectName)}
+		key := studentProject{studentID: row.UserID, award: row.legacyGroup()}
 		_, row.Duplicate = seen[key]
 		seen[key] = struct{}{}
 	}
 	log.Printf("[award-import] validation rows=%d lookup=%s rules=%s invalid=%d", len(input), lookupDuration, time.Since(validationStarted), bad)
 	return result, bad, nil
-}
-
-// countOtherAwardMemberships checks the project-level student uniqueness rule.
-// 2026-11-30 修改：按项目（project_name）维度限制，同一赛事不同项目可多条。
-// 旧规则：同一赛事一个学生只能一条（拦截多项目/多赛道申报）。
-// 新规则：同一赛事同一项目只能一条（多奖取高级由管理员更正），不同项目可多条。
-// excludeMemberID is used when correcting a member; excludeAwardID is used
-// when validating an idempotent import or resubmitting a rejected award.
-func countOtherAwardMemberships(tx *gorm.DB, compID, studentID uint, projectName string, excludeMemberID, excludeAwardID uint) (int64, error) {
-	query := tx.Model(&models.AwardMember{}).
-		Joins("JOIN awards ON awards.id = award_members.award_id").
-		Where("awards.comp_id = ? AND awards.delete_time IS NULL AND award_members.student_id = ?", compID, studentID)
-	if projectName != "" {
-		// 2026-12-01 修复：项目名比较用 TRIM（去除尾随空格），避免 MySQL 匹配异常。
-		// 尾随空格/大小写差异导致同赛事不同项目被误判为同一项目 → 拦截。
-		query = query.Where("TRIM(awards.project_name) = TRIM(?)", projectName)
-	}
-	if excludeMemberID != 0 {
-		query = query.Where("award_members.id <> ?", excludeMemberID)
-	}
-	if excludeAwardID != 0 {
-		query = query.Where("award_members.award_id <> ?", excludeAwardID)
-	}
-	var count int64
-	err := query.Count(&count).Error
-	return count, err
 }
 
 func getAwardSetting(tx *gorm.DB, lock bool) (models.AwardImportSetting, error) {
@@ -1165,9 +1038,11 @@ func UpdateAwardMember(c *gin.Context) {
 		return
 	}
 	var req struct {
-		StudentNumber      string `json:"student_id"`
-		Remark             string `json:"remark"`
-		SubmittedCollegeID *uint  `json:"submitted_college_id"`
+		StudentNumber      string     `json:"student_id"`
+		Remark             string     `json:"remark"`
+		SubmittedCollegeID *uint      `json:"submitted_college_id"`
+		UpdatedAt          *time.Time `json:"update_time"`
+		DuplicateToken     string     `json:"duplicate_token"`
 	}
 	if c.ShouldBindJSON(&req) != nil || utf8.RuneCountInString(req.Remark) > 2000 {
 		utils.BadRequest(c, "备注无效")
@@ -1183,6 +1058,10 @@ func UpdateAwardMember(c *gin.Context) {
 		if err := tx.First(&m, id).Error; err != nil {
 			return err
 		}
+		if req.UpdatedAt != nil && !req.UpdatedAt.Equal(m.UpdatedAt) {
+			return errAwardSubmissionChanged
+		}
+		version := m.UpdatedAt
 		updates := map[string]interface{}{"remark": req.Remark}
 		if req.SubmittedCollegeID != nil {
 			if !scope.IsSchoolAdmin() {
@@ -1208,24 +1087,13 @@ func UpdateAwardMember(c *gin.Context) {
 				}
 				return err
 			}
-			if a.ImportRowKey != nil {
-				var count int64
-				if err := tx.Model(&models.AwardMember{}).Where("award_id = ? AND student_id = ? AND id <> ?", a.ID, user.ID, m.ID).Count(&count).Error; err != nil {
-					return err
-				}
-				if count > 0 {
-					invalid = "该学生已在本队成员名单内"
-					return errors.New(invalid)
-				}
-			} else {
-				count, err := countOtherAwardMemberships(tx, a.CompID, user.ID, a.ProjectName, m.ID, 0)
-				if err != nil {
-					return err
-				}
-				if count > 0 {
-					invalid = "该学生在本赛事已有其他获奖记录，不能覆盖其他填报记录"
-					return errors.New(invalid)
-				}
+			var count int64
+			if err := tx.Model(&models.AwardMember{}).Where("award_id = ? AND student_id = ? AND id <> ?", a.ID, user.ID, m.ID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				invalid = "该学生已在本队成员名单内"
+				return errors.New(invalid)
 			}
 			updates["student_id"] = user.ID
 			updates["student_number"] = user.Username
@@ -1234,8 +1102,17 @@ func UpdateAwardMember(c *gin.Context) {
 			updates["major"] = user.Major
 			updates["reg_id"] = nil
 		}
-		return tx.Model(&m).Updates(updates).Error
+		if err := tx.Model(&m).Updates(updates).Error; err != nil {
+			return err
+		}
+		if _, changed := updates["student_id"]; changed {
+			return checkEditedAward(tx, scope, a.ID, version, req.DuplicateToken)
+		}
+		return nil
 	})
+	if respondAwardEditConflict(c, err) {
+		return
+	}
 	if denied {
 		utils.Forbidden(c, "仅校管理员可确认填报归属")
 		return
@@ -1250,6 +1127,19 @@ func UpdateAwardMember(c *gin.Context) {
 	}
 	invalidateDashboard(c.Request.Context())
 	utils.Success(c, nil)
+}
+
+func respondAwardEditConflict(c *gin.Context, err error) bool {
+	var overlap *awardEditOverlap
+	if errors.As(err, &overlap) {
+		overlap.respond(c)
+		return true
+	}
+	if errors.Is(err, errAwardSubmissionChanged) {
+		awardEditConflict(c)
+		return true
+	}
+	return false
 }
 
 func UpdateAwardTeam(c *gin.Context) {
@@ -1269,12 +1159,16 @@ func UpdateAwardTeam(c *gin.Context) {
 		return
 	}
 	var req struct {
-		ProjectName string                 `json:"project_name"`
-		Track       *string                `json:"track"`
-		Category    string                 `json:"award_category"`
-		AwardName   string                 `json:"award_name"`
-		Month       string                 `json:"award_month"`
-		Advisors    *[]AwardAdvisorEditReq `json:"advisors"` // 指导教师（弹窗提交）；nil=不改动
+		ProjectName       string                 `json:"project_name"`
+		Track             *string                `json:"track"`
+		ParticipationType *string                `json:"participation_type"`
+		Category          string                 `json:"award_category"`
+		AwardName         string                 `json:"award_name"`
+		Month             string                 `json:"award_month"`
+		Date              string                 `json:"award_date"`
+		UpdatedAt         *time.Time             `json:"update_time"`
+		DuplicateToken    string                 `json:"duplicate_token"`
+		Advisors          *[]AwardAdvisorEditReq `json:"advisors"` // 指导教师（弹窗提交）；nil=不改动
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		utils.BadRequest(c, "参数错误")
@@ -1285,25 +1179,76 @@ func UpdateAwardTeam(c *gin.Context) {
 	if req.Track != nil {
 		*req.Track = strings.TrimSpace(*req.Track)
 	}
-	category, err := normalizeAwardCategory(req.Category)
-	month, dateErr := parseAwardImportDate(req.Month)
-	legacyNamedProject := a.ImportRowKey == nil && a.Source != "supplement"
-	if err != nil || dateErr != nil || (legacyNamedProject && req.ProjectName == "") || req.AwardName == "" || utf8.RuneCountInString(req.ProjectName) > 255 || utf8.RuneCountInString(req.AwardName) > 100 || (req.Track != nil && utf8.RuneCountInString(*req.Track) > 255) {
+	if req.UpdatedAt != nil && !req.UpdatedAt.Equal(a.UpdatedAt) {
+		awardEditConflict(c)
+		return
+	}
+	version := a.UpdatedAt
+	category := strings.TrimSpace(req.Category)
+	if category == "校赛" && a.AwardCategory == "校级" {
+		category = "校级"
+	}
+	if req.AwardName != a.AwardName {
+		name, err := normalizeAwardName(req.AwardName)
+		if err != nil {
+			utils.BadRequest(c, err.Error())
+			return
+		}
+		req.AwardName = name
+	}
+	var date time.Time
+	var dateErr error
+	if req.Date != "" {
+		date, dateErr = time.ParseInLocation(time.DateOnly, req.Date, time.Local)
+	} else {
+		date, dateErr = parseAwardImportDate(req.Month)
+		// 月份未改时保持原值，避免旧版表单把申报的实际获奖日覆盖为每月一日。
+		if dateErr == nil && a.AwardTime != nil && a.AwardTime.Format("2006-01") == date.Format("2006-01") {
+			date = *a.AwardTime
+		}
+	}
+	legacyNamedProject := a.ImportRowKey == nil && a.Source != "supplement" && a.Source != "review"
+	if (!validStudentAwardCategory(category) && category != "校赛") || dateErr != nil || date.Year() < 1000 || (legacyNamedProject && a.ProjectName != "" && req.ProjectName == "") || req.AwardName == "" || utf8.RuneCountInString(req.ProjectName) > 255 || utf8.RuneCountInString(req.AwardName) > 100 || (req.Track != nil && utf8.RuneCountInString(*req.Track) > 255) {
 		utils.BadRequest(c, "项目、类别、等级或年月无效")
 		return
 	}
 	conflict := false
 	advisorInvalid := false
-	err = db.Transaction(func(tx *gorm.DB) error {
+	var participationError error
+	err := db.Transaction(func(tx *gorm.DB) error {
 		var comp models.CompDirectory
 		if err := awardCompetitionScope(tx, scope).Clauses(clause.Locking{Strength: "UPDATE"}).First(&comp, a.CompID).Error; err != nil {
 			return err
 		}
-		updates := map[string]interface{}{"project_name": req.ProjectName, "award_category": category, "award_name": req.AwardName, "award_level": category + req.AwardName, "award_time": month}
-		if legacyNamedProject {
+		updates := map[string]interface{}{"project_name": req.ProjectName, "award_category": category, "award_name": req.AwardName, "award_level": category + req.AwardName}
+		if req.ParticipationType != nil && *req.ParticipationType != a.ParticipationType {
+			if req.UpdatedAt == nil {
+				participationError = errors.New("请刷新获奖记录后修改赛制")
+				return participationError
+			}
+			var members int64
+			if err := tx.Model(&models.AwardMember{}).Where("award_id = ?", a.ID).Distinct("student_id").Count(&members).Error; err != nil {
+				return err
+			}
+			kind, err := checkedAwardParticipation(*req.ParticipationType, members)
+			if err != nil {
+				participationError = err
+				return err
+			}
+			updates["participation_type"] = kind
+		}
+		if a.AwardTime == nil || a.AwardTime.Format(time.DateOnly) != date.Format(time.DateOnly) {
+			updates["award_time"] = date
+		}
+		if legacyNamedProject && req.ProjectName != "" {
 			key := database.AwardProjectKey(req.ProjectName)
+			track := a.Track
+			if req.Track != nil {
+				track = *req.Track
+			}
 			var count int64
-			if err := tx.Model(&models.Award{}).Where("comp_id = ? AND id <> ? AND (project_key = ? OR BINARY project_name = ?)", a.CompID, a.ID, key, req.ProjectName).Where("import_row_key IS NULL").Count(&count).Error; err != nil {
+			if err := tx.Model(&models.Award{}).Where("comp_id = ? AND id <> ? AND (project_key = ? OR BINARY project_name = ?)", a.CompID, a.ID, key, req.ProjectName).Where("import_row_key IS NULL AND source='import' AND status IN ?", awardExportFilterStatus()).
+				Where("award_category = ? AND award_name = ? AND DATE_FORMAT(award_time,'%Y-%m') = ? AND COALESCE(track,'') = ?", category, req.AwardName, date.Format("2006-01"), track).Count(&count).Error; err != nil {
 				return err
 			}
 			if count > 0 {
@@ -1320,7 +1265,14 @@ func UpdateAwardTeam(c *gin.Context) {
 				}
 			}
 		}
-		if err := tx.Model(&a).Updates(updates).Error; err != nil {
+		result := tx.Model(&a).Where("update_time = ?", version).Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errAwardSubmissionChanged
+		}
+		if err := checkEditedAward(tx, scope, a.ID, version, req.DuplicateToken); err != nil {
 			return err
 		}
 		if req.Advisors != nil {
@@ -1331,12 +1283,19 @@ func UpdateAwardTeam(c *gin.Context) {
 		}
 		return nil
 	})
+	if respondAwardEditConflict(c, err) {
+		return
+	}
 	if conflict {
 		utils.BadRequest(c, "该赛事已存在同名项目，请勿合并覆盖")
 		return
 	}
 	if advisorInvalid {
 		utils.BadRequest(c, err.Error())
+		return
+	}
+	if participationError != nil {
+		utils.BadRequest(c, participationError.Error())
 		return
 	}
 	if err != nil {

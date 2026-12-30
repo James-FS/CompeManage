@@ -62,6 +62,98 @@ func TestAwardCountingMySQL(t *testing.T) {
 	}
 	deleted := add("国家级", "特等奖", "approved", 0)
 	require.NoError(t, db.Delete(&deleted).Error)
+	t.Run("赛事总结只计整届有效且去重的奖项", func(t *testing.T) {
+		// 普通报名在导入获奖后也会标为 4，应保留参赛人数。补录报名单独排除。
+		regs := []models.Register{
+			{CompID: comp.ID, LeaderID: students[0].ID, Status: 4, AdvisorInfo: "[]"},
+			{CompID: comp.ID, LeaderID: students[1].ID, Status: 4, AdvisorInfo: "[]", SupplementTime: &month},
+		}
+		require.NoError(t, db.Create(&regs).Error)
+		for i, r := range regs {
+			require.NoError(t, db.Create(&models.RegMember{RegID: r.ID, StudentID: students[i].Username, Name: students[i].Realname}).Error)
+		}
+		t.Cleanup(func() { require.NoError(t, db.Delete(&regs).Error) })
+		var out struct {
+			Data struct {
+				Participants int             `json:"participant_count"`
+				Total        int             `json:"award_total"`
+				Stats        []AwardStatItem `json:"award_stats"`
+			}
+		}
+		body := get(func(c *gin.Context) {
+			c.Params = gin.Params{{Key: "id", Value: strconv.Itoa(int(comp.ID))}}
+			c.Set("permission_codes", []string{"summary:detail"})
+			GetSummaryDetail(c)
+		}, "/")
+		require.NoError(t, json.Unmarshal(body, &out))
+		require.Equal(t, 3, out.Data.Total)
+		require.Equal(t, 1, out.Data.Participants)
+		got := map[string]int64{}
+		for _, s := range out.Data.Stats {
+			got[s.Level] = s.Count
+		}
+		require.Equal(t, map[string]int64{"国家级一等奖": 1, "省级一等奖": 1, "省级二等奖": 1}, got)
+	})
+	t.Run("看板下钻按获奖年份去重，管理名单保留原记录", func(t *testing.T) {
+		require.NoError(t, db.Model(&comp).Update("award_tracks_enabled", true).Error)
+		old := add("国家级", "三等奖", "approved", 0)
+		require.NoError(t, db.Model(&old).Updates(map[string]any{"award_time": month.AddDate(-1, 0, 0), "track": "往年"}).Error)
+		t.Cleanup(func() { require.NoError(t, db.Delete(&old).Error) })
+		for _, tc := range []struct {
+			query               string
+			teams, people, rows int
+			tracks              []string
+		}{
+			{"&award_year=2026&page=1&page_size=2", 3, 6, 2, []string{"创新"}},
+			{"&award_year=2026", 3, 6, 3, []string{"创新"}},
+			{"&award_year=2025", 1, 1, 1, []string{"往年"}},
+			{"&award_year=2026&category=省级&level=二等奖", 1, 2, 1, []string{"创新"}},
+			{"&award_year=", 4, 7, 4, []string{"创新", "往年"}},
+			{"&award_year=2027", 0, 0, 0, nil},
+			{"", 5, 9, 5, []string{"创新", "往年"}},
+		} {
+			var out struct {
+				Data struct {
+					TeamCount    int `json:"team_count"`
+					StudentCount int `json:"student_count"`
+					List         []struct {
+						Category string `json:"award_category"`
+						Grade    string `json:"award_name"`
+					}
+					Tracks []string `json:"award_tracks"`
+				}
+			}
+			body := get(GetCompAwards, "/?comp_id="+strconv.Itoa(int(comp.ID))+tc.query)
+			require.NoError(t, json.Unmarshal(body, &out))
+			require.Equal(t, tc.teams, out.Data.TeamCount, tc.query)
+			require.Equal(t, tc.people, out.Data.StudentCount, tc.query)
+			require.Len(t, out.Data.List, tc.rows, tc.query)
+			for _, row := range out.Data.List {
+				require.NotEmpty(t, row.Category)
+				require.NotEmpty(t, row.Grade)
+			}
+			require.ElementsMatch(t, tc.tracks, out.Data.Tracks, tc.query)
+		}
+		// 每条获奖挂一份测试中不存在的证明，按归档清单核对取到的奖项数。
+		require.NoError(t, db.Model(&models.Award{}).Where("comp_id=?", comp.ID).Update("proof_url", "/static/qa-year-missing.pdf").Error)
+		t.Cleanup(func() {
+			require.NoError(t, db.Model(&models.Award{}).Where("comp_id=?", comp.ID).Update("proof_url", "").Error)
+		})
+		for _, tc := range []struct {
+			query   string
+			code    int
+			skipped string
+		}{
+			{"&award_year=2026", 200, "3"}, {"&award_year=2025", 200, "1"}, {"&award_year=", 200, "4"}, {"", 200, "5"}, {"&award_year=2026x", 400, ""},
+		} {
+			_, w, c := buildGET("/api/award/attachments/download?comp_id=" + strconv.Itoa(int(comp.ID)) + tc.query)
+			c.Set("user_id", students[0].ID)
+			c.Set("role_code", "school_admin")
+			DownloadAwardAttachments(c)
+			require.Equal(t, tc.code, w.Code, tc.query)
+			require.Equal(t, tc.skipped, w.Header().Get("X-Attachment-Skipped"), tc.query)
+		}
+	})
 	t.Run("每个奖项按实际类别统计一次", func(t *testing.T) {
 		f := report("")
 		for cell, want := range map[string]string{"G3": "1", "H3": "0", "K3": "1", "L3": "1", "U3": "3"} {
@@ -192,36 +284,97 @@ func TestAwardCountingMySQL(t *testing.T) {
 
 func TestAwardReviewMembersMySQL(t *testing.T) {
 	db := newAwardMySQLTestDB(t)
-	users := []models.User{{Username: "001", Realname: "甲", IdentityType: "student"}, {Username: "002", Realname: "乙", IdentityType: "student"}}
+	require.NoError(t, db.AutoMigrate(&models.ReviewTask{}, &models.ReviewRecord{}))
+	users := []models.User{{Username: "001", Realname: "甲", IdentityType: "student"}, {Username: "002", Realname: "乙", IdentityType: "student"}, {Username: "003", Realname: "丙", IdentityType: "student"}, {Username: "004", Realname: "老师", IdentityType: "teacher"}}
 	require.NoError(t, db.Create(&users).Error)
-	comp := models.CompDirectory{Year: 2026, CompCode: "REVIEW", CompName: "评审赛", CompLevel: "国家级", ManagerID: users[0].ID}
+	comp := models.CompDirectory{Year: 2026, CompCode: "REVIEW", CompName: "评审赛", CompLevel: "校级", ManagerID: users[3].ID}
 	require.NoError(t, db.Create(&comp).Error)
-
-	require.NoError(t, db.AutoMigrate(&models.ReviewRecord{}))
 	now := time.Now().Add(-time.Hour)
-	require.NoError(t, db.Create(&models.CompDetail{CompID: comp.ID, CompStartTime: now, CompEndTime: now, RegStartTime: now, RegEndTime: now, SubmitStartTime: now, SubmitEndTime: now, ReviewStartTime: now, ReviewEndTime: now, Track: "[]", AwardHierarchy: `["一等奖"]`, ParticipantType: 2}).Error)
-	reg := models.Register{CompID: comp.ID, LeaderID: users[0].ID, TeamName: "获奖团队", AdvisorInfo: "[]"}
-	require.NoError(t, db.Create(&reg).Error)
-	for i, u := range users {
-		require.NoError(t, db.Create(&models.RegMember{RegID: reg.ID, Name: u.Realname, StudentID: u.Username, College: u.College, IsLeader: i == 0}).Error)
+	require.NoError(t, db.Create(&models.CompDetail{CompID: comp.ID, CompStartTime: now, CompEndTime: now, RegStartTime: now, RegEndTime: now, SubmitStartTime: now, SubmitEndTime: now, ReviewStartTime: now, ReviewEndTime: now, NeedReview: 1, Track: "[]", AwardHierarchy: `["特等奖","一等奖","二等奖"]`, ParticipantType: 2}).Error)
+	regs := []models.Register{
+		{CompID: comp.ID, LeaderID: users[0].ID, TeamName: "获奖团队", AdvisorInfo: "[]", Track: "A", Status: 1, WorkAttachmentUrl: "a.pdf"},
+		{CompID: comp.ID, LeaderID: users[2].ID, TeamName: "其他团队", AdvisorInfo: "[]", Track: "B", Status: 1, WorkAttachmentUrl: "b.pdf"},
 	}
-	score := 95.0
-	require.NoError(t, db.Create(&models.ReviewRecord{CompID: comp.ID, RegID: reg.ID, TaskID: 1, ExpertID: users[1].ID, Status: 1, Score: &score}).Error)
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("POST", "/api/review/result/confirm", bytes.NewBufferString(`{"comp_id":`+strconv.Itoa(int(comp.ID))+`,"award_counts":[{"level":"一等奖","count":1}]}`))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set("role_code", "school_admin")
-	c.Set("user_id", users[0].ID)
-	ConfirmReviewResult(c)
-	require.Equal(t, 200, w.Code)
+	require.NoError(t, db.Create(&regs).Error)
+	for i, u := range users[:2] {
+		require.NoError(t, db.Create(&models.RegMember{RegID: regs[0].ID, Name: u.Realname, StudentID: u.Username, IsLeader: i == 0}).Error)
+	}
+	task := models.ReviewTask{CompID: comp.ID, ExpertID: users[3].ID}
+	require.NoError(t, db.Create(&task).Error)
+	score1, score2 := 95.0, 88.5
+	records := []models.ReviewRecord{
+		{CompID: comp.ID, RegID: regs[0].ID, TaskID: task.ID, ExpertID: task.ExpertID, Status: 1, Score: &score1},
+		{CompID: comp.ID, RegID: regs[1].ID, TaskID: task.ID, ExpertID: task.ExpertID, Status: 1, Score: &score2},
+	}
+	require.NoError(t, db.Create(&records[0]).Error)
+	confirm := func(counts []gin.H) *httptest.ResponseRecorder {
+		_, w, c := buildReviewPOSTJSON(gin.H{"comp_id": comp.ID, "award_date": "2025-12-23", "award_category": "国家级", "award_counts": counts})
+		c.Set("role_code", "school_admin")
+		c.Set("user_id", users[3].ID)
+		ConfirmReviewResult(c)
+		return w
+	}
+	plan := []gin.H{{"level": "二等奖", "count": 1}, {"level": "特等奖", "count": 0}, {"level": "一等奖", "count": 1}}
+	// 初始化之后补交的作品没有评分记录，仍要阻止发奖。
+	w := confirm(plan)
+	require.Equal(t, 400, w.Code, w.Body.String())
+	require.NoError(t, db.Create(&records[1]).Error)
+	for _, counts := range [][]gin.H{
+		{}, {{"level": "一等奖", "count": 0}}, {{"level": "一等奖", "count": -1}},
+		{{"level": "省级一等奖", "count": 1}}, {{"level": "一等奖", "count": 1}, {"level": "一等奖", "count": 1}},
+		{{"level": "一等奖", "count": 3}}, {{"level": "一等奖", "count": 0.5}}, {{"level": "一等奖"}, {"level": "二等奖", "count": 1}},
+	} {
+		w := confirm(counts)
+		require.Equal(t, 400, w.Code, w.Body.String())
+	}
+	var count int64
+	require.NoError(t, db.Model(&models.Award{}).Count(&count).Error)
+	require.Zero(t, count)
 
-	var award models.Award
-	require.NoError(t, db.Preload("Members").First(&award).Error)
-	require.Len(t, award.Members, 2)
-	require.Equal(t, "获奖团队", award.ProjectName)
-	require.Equal(t, "国家级", award.AwardCategory)
-	require.Equal(t, "一等奖", award.AwardName)
+	_, w, c := buildGET("/api/review/result/list?comp_id=" + strconv.Itoa(int(comp.ID)))
+	GetReviewResultList(c)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"all_reviewed":true`)
+	require.Contains(t, w.Body.String(), `"award_hierarchy":["特等奖","一等奖","二等奖"]`)
+
+	// 一个成员无法匹配时，整份名单都不能落库。
+	missing := models.RegMember{RegID: regs[1].ID, Name: "未匹配", StudentID: "missing"}
+	require.NoError(t, db.Create(&missing).Error)
+	w = confirm(plan)
+	require.Equal(t, 400, w.Code, w.Body.String())
+	require.NoError(t, db.Model(&models.Award{}).Count(&count).Error)
+	require.Zero(t, count)
+	require.NoError(t, db.Delete(&missing).Error)
+
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(3)
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() { codes <- confirm(plan).Code }()
+	}
+	require.ElementsMatch(t, []int{200, 409}, []int{<-codes, <-codes})
+	var awards []models.Award
+	require.NoError(t, db.Preload("Members").Order("level_rank").Find(&awards).Error)
+	require.Len(t, awards, 2)
+	require.Len(t, awards[0].Members, 2)
+	require.Len(t, awards[1].Members, 1)
+	require.Equal(t, "获奖团队", awards[0].ProjectName)
+	require.Equal(t, "国家级", awards[0].AwardCategory)
+	require.Equal(t, "一等奖", awards[0].AwardName)
+	require.Equal(t, 2, awards[0].LevelRank)
+	require.Equal(t, "A", awards[0].Track)
+	require.Equal(t, "2025-12-23", awards[0].AwardTime.Format(time.DateOnly))
+	require.Equal(t, "国家级二等奖", awards[1].AwardLevel)
+	require.Equal(t, "B", awards[1].Track)
+	require.Equal(t, "team", awards[1].ParticipationType)
+	for _, tc := range []struct {
+		year string
+		want int64
+	}{{"2025", 2}, {"2026", 0}} {
+		require.NoError(t, db.Table("(?) AS valid", countedAwardIDs(db, tc.year)).Count(&count).Error)
+		require.Equal(t, tc.want, count)
+	}
 }
 
 func TestAwardBatchDuplicateMySQL(t *testing.T) {

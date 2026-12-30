@@ -7,6 +7,11 @@ import (
 	"gorm.io/gorm"
 )
 
+// 新记录取实际类别和等级，历史记录使用已保存的合并等级。
+const awardLevelSQL = `CASE WHEN TRIM(award_category) <> '' AND TRIM(award_name) <> ''
+	THEN CONCAT(TRIM(award_category), TRIM(award_name))
+	ELSE COALESCE(NULLIF(TRIM(award_level), ''), CONCAT_WS('', award_category, award_name)) END`
+
 // 以完整成员集合识别重复记录。JSON 对象的键由 MySQL 排序，避免依赖成员录入顺序
 // 或 GROUP_CONCAT 的长度上限。无成员的历史奖项无法确认是同一队，按记录分别计数。
 func countedAwardIDs(db *gorm.DB, year string) *gorm.DB {
@@ -18,9 +23,7 @@ func countedAwardIDs(db *gorm.DB, year string) *gorm.DB {
 		) members ON members.award_id = src.id`).
 		Where("src.delete_time IS NULL AND src.status IN ?", awardExportFilterStatus()).
 		Group(`src.comp_id, BINARY TRIM(src.project_name), BINARY TRIM(COALESCE(src.track, '')), DATE(src.award_time),
-			BINARY CASE WHEN TRIM(src.award_category) <> '' AND TRIM(src.award_name) <> ''
-				THEN CONCAT(TRIM(src.award_category), TRIM(src.award_name))
-				ELSE COALESCE(NULLIF(TRIM(src.award_level), ''), CONCAT_WS('', src.award_category, src.award_name)) END,
+			BINARY ` + awardLevelSQL + `,
 			members.team, IF(members.team IS NULL, src.id, NULL)`)
 	if year != "" {
 		q = q.Where("YEAR(src.award_time) = ?", year)

@@ -26,16 +26,35 @@ type AwardImportMember struct {
 }
 
 type AwardImportDuplicate struct {
-	PartialMembers bool       `json:"partial_members,omitempty"`
-	Source         string     `json:"source"`
-	AwardLevel     string     `json:"award_level"`
-	AwardTime      *time.Time `json:"award_time"`
-	UpdatedAt      time.Time  `json:"update_time"`
-	CanMerge       bool       `json:"can_merge"`
-	ID             uint       `json:"id"`
-	ProjectName    string     `json:"project_name"`
-	Track          string     `json:"track"`
-	Status         string     `json:"status"`
+	Members        []comparisonMember `json:"members,omitempty"`
+	ProofURLs      []string           `json:"proof_urls,omitempty"`
+	PartialMembers bool               `json:"partial_members,omitempty"`
+	Source         string             `json:"source"`
+	AwardLevel     string             `json:"award_level"`
+	AwardTime      *time.Time         `json:"award_time"`
+	UpdatedAt      time.Time          `json:"update_time"`
+	CanMerge       bool               `json:"can_merge"`
+	ID             uint               `json:"id"`
+	ProjectName    string             `json:"project_name"`
+	Track          string             `json:"track"`
+	Status         string             `json:"status"`
+}
+
+type comparisonMember struct {
+	Name   string `json:"name"`
+	Number string `json:"student_id"`
+}
+
+// 仅在调用方确认可查看完整记录后构造，不向范围外的学院返回成员或证明。
+func awardForComparison(a models.Award) AwardImportDuplicate {
+	item := AwardImportDuplicate{
+		ID: a.ID, Source: a.Source, Status: a.Status, ProjectName: a.ProjectName, Track: a.Track,
+		AwardLevel: a.AwardLevel, AwardTime: a.AwardTime, UpdatedAt: a.UpdatedAt, ProofURLs: a.ProofAttachments(),
+	}
+	for _, m := range a.Members {
+		item.Members = append(item.Members, comparisonMember{Name: m.Name, Number: m.StudentNumber})
+	}
+	return item
 }
 
 func teamImportStudentNumbers(value string) []string {
@@ -43,6 +62,20 @@ func teamImportStudentNumbers(value string) []string {
 		return nil
 	}
 	return strings.Split(strings.NewReplacer("，", ",", "、", ",").Replace(value), ",")
+}
+
+func checkedAwardParticipation(value string, members int64) (string, error) {
+	switch strings.TrimSpace(value) {
+	case "team", "团体":
+		return "team", nil
+	case "individual", "个人":
+		if members != 1 {
+			return "", errors.New("个人赛必须恰好有一名获奖成员，请核对赛制和名单")
+		}
+		return "individual", nil
+	default:
+		return "", errors.New("请选择团体或个人赛")
+	}
 }
 
 func checkAwardImportRowFormat(rows []AwardImportRow, workbook bool) error {
@@ -150,7 +183,7 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 	type teamAwardKey struct {
 		project, track, month, category, grade, members string
 	}
-	seen := make(map[teamAwardKey]bool, len(rows))
+	seen := make(map[teamAwardKey]string, len(rows))
 	byStudent := map[uint][]models.Award{}
 	hidden := map[uint]bool{}
 	for _, award := range candidates {
@@ -161,8 +194,7 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 	}
 	for i := range rows {
 		row := &rows[i]
-		row.SplitGroup = ""
-		row.individual = false
+		row.SplitGroup, row.OverlapGroup = "", ""
 		row.Error, row.StudentError, row.ImportStatus = "", "", ""
 		row.Existing, row.Duplicate = false, false
 		row.TeamMembers, row.Resolved, row.PossibleDuplicates = nil, nil, nil
@@ -170,6 +202,7 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 		row.Error = validateTeamImportRow(row, lookup, requireReg)
 	}
 	checkSplitImportRows(rows, compID, byStudent, previous, hidden)
+	checkOverlappingTeams(rows, compID, previous)
 	bad := 0
 	for i := range rows {
 		row := &rows[i]
@@ -184,8 +217,13 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 			}
 			slices.Sort(ids)
 			key = teamAwardKey{row.ProjectName, row.Track, row.AwardMonth, row.Category, row.AwardName, fmt.Sprint(ids)}
-			if seen[key] {
-				row.Duplicate = true
+			if kind, found := seen[key]; found {
+				if row.ParticipationType != "" && row.ParticipationType != kind {
+					row.Error = "同一获奖记录的赛制不一致，请核对"
+					bad++
+				} else {
+					row.Duplicate = true
+				}
 				continue
 			}
 			matches := map[uint]models.Award{}
@@ -206,11 +244,9 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 					if canMerge && row.DuplicateDecision == "merge" && row.MergeAwardID == award.ID && row.MergeVersion != nil && row.MergeVersion.Equal(award.UpdatedAt) {
 						row.mergeTarget = &award
 					}
-					row.PossibleDuplicates = append(row.PossibleDuplicates, AwardImportDuplicate{
-						ID: award.ID, Source: award.Source, Status: award.Status, CanMerge: canMerge, PartialMembers: !full,
-						ProjectName: award.ProjectName, Track: award.Track, AwardLevel: award.AwardLevel,
-						AwardTime: award.AwardTime, UpdatedAt: award.UpdatedAt,
-					})
+					candidate := awardForComparison(award)
+					candidate.CanMerge, candidate.PartialMembers = canMerge, !full
+					row.PossibleDuplicates = append(row.PossibleDuplicates, candidate)
 				}
 			}
 			sort.Slice(row.PossibleDuplicates, func(i, j int) bool { return row.PossibleDuplicates[i].ID < row.PossibleDuplicates[j].ID })
@@ -231,8 +267,6 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 						row.DuplicateDecision = ""
 					} else if claimed[row.MergeAwardID] {
 						row.Error = "同一学生申报只能合并一次"
-					} else {
-						claimed[row.MergeAwardID] = true
 					}
 				case "new":
 				default:
@@ -240,11 +274,28 @@ func validateAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, 
 				}
 			}
 		}
+		if row.Error == "" && !row.Existing {
+			value := row.ParticipationType
+			if strings.TrimSpace(value) == "" && len(row.TeamMembers) > 1 {
+				value = "team"
+			}
+			kind, err := checkedAwardParticipation(value, int64(len(row.TeamMembers)))
+			if err != nil {
+				row.Error = err.Error()
+			} else if row.mergeTarget != nil && row.mergeTarget.ParticipationType != "" && row.mergeTarget.ParticipationType != kind {
+				row.Error = "填写的赛制与原申报不一致，请核对后再合并"
+			} else {
+				row.ParticipationType = kind
+				if row.mergeTarget != nil {
+					claimed[row.MergeAwardID] = true
+				}
+			}
+		}
 		if row.Error != "" {
 			bad++
 		} else if !row.Existing {
 			previous[row.ImportRowKey] = true
-			seen[key] = true
+			seen[key] = row.ParticipationType
 		}
 	}
 	return rows, bad, nil
@@ -287,6 +338,13 @@ func validateTeamImportRow(row *AwardImportRow, lookup *awardImportLookup, requi
 	}
 	if row.StudentError != "" {
 		return row.StudentError
+	}
+	if strings.TrimSpace(row.ParticipationType) != "" {
+		kind, err := checkedAwardParticipation(row.ParticipationType, int64(len(row.TeamMembers)))
+		if err != nil {
+			return err.Error()
+		}
+		row.ParticipationType = kind
 	}
 	if utf8.RuneCountInString(row.ProjectName) > 255 || utf8.RuneCountInString(row.Track) > 255 || utf8.RuneCountInString(row.AwardName) > 100 || utf8.RuneCountInString(row.Remark) > 2000 || len(row.ImportRowKey) > 64 {
 		return "项目、赛道、奖项或备注超出长度限制，或导入行标识无效"
@@ -332,7 +390,7 @@ func checkSplitImportRows(rows []AwardImportRow, compID uint, byStudent map[uint
 		}
 		for _, j := range teams[r.TeamMembers[0].user.ID] {
 			t := &rows[j]
-			if t.ProjectName == r.ProjectName && t.AwardMonth == r.AwardMonth && t.Category == r.Category && t.AwardName == r.AwardName &&
+			if awardProjectHint(t.ProjectName) == awardProjectHint(r.ProjectName) && t.AwardMonth == r.AwardMonth && t.Category == r.Category && t.AwardName == r.AwardName &&
 				(t.Track == "" || r.Track == "" || t.Track == r.Track) {
 				rows[i].Error = "该学生也在本批团队行中，请核对并移除重复的个人行，独立获奖请另行提交"
 				break
@@ -346,7 +404,7 @@ func checkSplitImportRows(rows []AwardImportRow, compID uint, byStudent map[uint
 			teachers[j] = adv.Username
 		}
 		slices.Sort(teachers)
-		key := groupKey{r.ProjectName, r.Track, r.AwardMonth, r.Category, r.AwardName, strings.Join(teachers, " ")}
+		key := groupKey{awardProjectHint(r.ProjectName), r.Track, r.AwardMonth, r.Category, r.AwardName, strings.Join(teachers, " ")}
 		groups[key] = append(groups[key], i)
 	}
 	for key, indices := range groups {
@@ -372,7 +430,11 @@ func checkSplitImportRows(rows []AwardImportRow, compID uint, byStudent map[uint
 		}
 		if confirmed {
 			for _, i := range indices {
-				rows[i].individual = true
+				if rows[i].ParticipationType == "" {
+					rows[i].ParticipationType = "individual"
+				} else if rows[i].ParticipationType != "individual" {
+					rows[i].Error = "已选择按个人分别导入，请核对团体或个人赛"
+				}
 			}
 			continue
 		}
@@ -399,15 +461,74 @@ func checkSplitImportRows(rows []AwardImportRow, compID uint, byStudent map[uint
 	}
 }
 
+// 两条多人行也可能包含同一批学生。只暂停实际交叉的团队，完全相同的行仍走原有跳过逻辑。
+func checkOverlappingTeams(rows []AwardImportRow, compID uint, previous map[string]bool) {
+	type key struct{ project, month, category, grade string }
+	type entry struct {
+		index  int
+		roster string
+	}
+	byStudent := map[uint][]entry{}
+	keys := make([]key, len(rows))
+	conflict := make([]bool, len(rows))
+	for i, r := range rows {
+		if r.Error != "" || previous[r.ImportRowKey] || len(r.TeamMembers) < 2 {
+			continue
+		}
+		keys[i] = key{awardProjectHint(r.ProjectName), r.AwardMonth, r.Category, r.AwardName}
+		ids := make([]uint, len(r.TeamMembers))
+		for j, m := range r.TeamMembers {
+			ids[j] = m.user.ID
+		}
+		slices.Sort(ids)
+		current := entry{i, fmt.Sprint(ids)}
+		for _, id := range ids {
+			for _, other := range byStudent[id] {
+				j := other.index
+				if keys[i] != keys[j] || (r.Track != "" && rows[j].Track != "" && r.Track != rows[j].Track) {
+					continue
+				}
+				if current.roster == other.roster && r.Track == rows[j].Track && r.ProjectName == rows[j].ProjectName {
+					continue
+				}
+				conflict[i], conflict[j] = true, true
+			}
+			byStudent[id] = append(byStudent[id], current)
+		}
+	}
+	groups := map[key][]int{}
+	for i, overlap := range conflict {
+		if overlap {
+			groups[keys[i]] = append(groups[keys[i]], i)
+		}
+	}
+	for k, indices := range groups {
+		h := sha256.New()
+		fmt.Fprintf(h, "%d:%#v", compID, k)
+		for _, i := range indices {
+			r := &rows[i]
+			fmt.Fprintf(h, "|%q:%q:%q", r.ProjectName, r.Track, *r.MemberStudentIDs)
+		}
+		token := fmt.Sprintf("%x", h.Sum(nil))
+		if !slices.ContainsFunc(indices, func(i int) bool { return rows[i].SeparateGroup != token }) {
+			continue
+		}
+		for _, i := range indices {
+			rows[i].OverlapGroup = token
+			rows[i].SeparateGroup = ""
+			rows[i].Error = "本批多支团队的获奖信息相近且成员重合，请核对名单，删除重复行或确认属于不同获奖"
+		}
+	}
+}
+
 // 上游已按成员关联候选。即使只重合部分成员，也要提示，不能用单人行覆盖团队。
 func overlappingImportAward(row *AwardImportRow, a models.Award) bool {
-	if a.AwardTime == nil || a.AwardTime.Format("2006-01") != row.AwardMonth || strings.TrimSpace(a.ProjectName) != row.ProjectName ||
+	if a.AwardTime == nil || a.AwardTime.Format("2006-01") != row.AwardMonth || awardProjectHint(a.ProjectName) != awardProjectHint(row.ProjectName) ||
 		(a.Track != "" && row.Track != "" && a.Track != row.Track) {
 		return false
 	}
 	category := awardExportCategory(a.AwardCategory, a.AwardLevel)
-	grade, err := normalizeAwardName(awardExportGrade(a.AwardName, a.AwardLevel))
-	return err == nil && category == row.Category && grade == row.AwardName
+	return category == row.Category && awardGradeHint(a.AwardName, a.AwardLevel) == row.AwardName
 }
 
 func sameTeamImportAward(row *AwardImportRow, award models.Award) bool {
@@ -420,9 +541,7 @@ func sameTeamImportAward(row *AwardImportRow, award models.Award) bool {
 			(award.Track != "" && row.Track != "" && award.Track != row.Track) {
 			return false
 		}
-		category, categoryErr := normalizeAwardCategory(award.AwardCategory)
-		name, nameErr := normalizeAwardName(award.AwardName)
-		if categoryErr != nil || nameErr != nil || category != row.Category || name != row.AwardName {
+		if awardExportCategory(award.AwardCategory, award.AwardLevel) != row.Category || awardGradeHint(award.AwardName, award.AwardLevel) != row.AwardName {
 			return false
 		}
 	}
@@ -471,13 +590,7 @@ func writeAwardImportBatch(tx *gorm.DB, scope *UserAccessScope, compID uint, row
 		if len(row.Resolved) != 0 {
 			advisorInfo = advisorsMirrorJSON(row.Resolved)
 		}
-		participationType := ""
-		if len(row.TeamMembers) > 1 {
-			participationType = "team"
-		} else if row.individual {
-			participationType = "individual"
-		}
-		awards = append(awards, models.Award{CompID: compID, ParticipationType: participationType, ProjectName: row.ProjectName, Track: row.Track, ImportRowKey: &row.ImportRowKey, MembersMigrated: true, AwardCategory: row.Category, AwardName: row.AwardName, AwardLevel: row.Category + row.AwardName, AwardTime: &month, Status: "approved", Source: "import", AuditTime: &now, LevelRank: 99, AdvisorInfo: advisorInfo})
+		awards = append(awards, models.Award{CompID: compID, ParticipationType: row.ParticipationType, ProjectName: row.ProjectName, Track: row.Track, ImportRowKey: &row.ImportRowKey, MembersMigrated: true, AwardCategory: row.Category, AwardName: row.AwardName, AwardLevel: row.Category + row.AwardName, AwardTime: &month, Status: "approved", Source: "import", AuditTime: &now, LevelRank: 99, AdvisorInfo: advisorInfo})
 		newRows = append(newRows, row)
 	}
 	if len(awards) > 0 {
@@ -531,9 +644,13 @@ func mergeStudentAward(tx *gorm.DB, scope *UserAccessScope, row AwardImportRow, 
 	proofStatus := awardProofStatus(a)
 	updates := map[string]any{
 		"source": "import", "status": "approved", "import_row_key": row.ImportRowKey, "project_key": nil,
-		"project_name": row.ProjectName, "track": row.Track, "award_time": month,
+		"project_name": row.ProjectName, "track": row.Track, "participation_type": row.ParticipationType,
 		"award_category": row.Category, "award_name": row.AwardName, "award_level": row.Category + row.AwardName,
 		"audit_time": now, "auditor_id": scope.UserID, "proof_status": proofStatus,
+	}
+	// 同月导入没有更精确的日期，保留申报中的实际获奖日。
+	if a.AwardTime == nil || a.AwardTime.Format("2006-01") != row.AwardMonth {
+		updates["award_time"] = month
 	}
 	if proofStatus == "approved" {
 		updates["proof_auditor_id"], updates["proof_audit_time"] = a.AuditorID, a.AuditTime
@@ -554,10 +671,8 @@ func mergeStudentAward(tx *gorm.DB, scope *UserAccessScope, row AwardImportRow, 
 			return err
 		}
 	}
-	if a.RegID != 0 {
-		if err := tx.Model(&models.Register{}).Where("id = ? AND comp_id = ? AND status IN ?", a.RegID, a.CompID, []int{1, models.RegistrationSupplementPending}).Update("status", 4).Error; err != nil {
-			return err
-		}
+	if err := updateSingleAwardSupplement(tx, a.RegID, a.ID, 4, ""); err != nil {
+		return err
 	}
 	var operator models.User
 	if err := tx.Select("realname").First(&operator, scope.UserID).Error; err != nil {

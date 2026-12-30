@@ -164,6 +164,9 @@ func TestUnifiedAwardBrowserMySQL(t *testing.T) {
 	require.Len(t, awards[0].Members, 2)
 	require.Len(t, awards[1].Members, 1)
 	require.Len(t, awards[2].Members, 1)
+	require.Equal(t, "team", awards[0].ParticipationType)
+	require.Equal(t, "individual", awards[1].ParticipationType)
+	require.Equal(t, "team", awards[2].ParticipationType)
 	for _, award := range awards {
 		require.Equal(t, "approved", award.Status)
 		require.Len(t, award.Advisors, 1)
@@ -538,12 +541,17 @@ func TestUnifiedAwardImportMySQL(t *testing.T) {
 		other.ProjectName = "另一个团队"
 		_, result = invoke([]AwardImportRow{other}, true, "school_admin", a.ID, nil)
 		require.Equal(t, 1, result.Success)
-		conflict := newComp("共享信息冲突", year, &ca.ID, "省级", a.ID)
+		conflict := newComp("同名项目不同奖项", year, &ca.ID, "省级", a.ID)
 		bad = row(conflict, b)
 		bad.AwardName = "二等奖"
 		_, result = invoke([]AwardImportRow{row(conflict, a), bad}, true, "school_admin", a.ID, nil)
+		require.Zero(t, result.Failed)
+		require.Equal(t, 2, result.Success)
+		require.EqualValues(t, 2, count(&models.Award{}, "comp_id = ?", conflict.ID))
+		bad.AwardName = "无效奖级"
+		_, result = invoke([]AwardImportRow{row(conflict, a), bad}, true, "school_admin", a.ID, nil)
 		require.Equal(t, 2, result.Failed)
-		require.Zero(t, count(&models.Award{}, "comp_id = ?", conflict.ID))
+		require.EqualValues(t, 2, count(&models.Award{}, "comp_id = ?", conflict.ID))
 	})
 	t.Run("a bound preview cannot move to a replacement directory entry", func(t *testing.T) {
 		comp := newComp("已删除赛事", year, &ca.ID, "省级", a.ID)

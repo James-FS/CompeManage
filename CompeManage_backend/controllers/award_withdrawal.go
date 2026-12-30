@@ -105,12 +105,7 @@ func WithdrawStudentAward(c *gin.Context) {
 		}).Error; err != nil {
 			return err
 		}
-		if award.RegID == 0 {
-			return nil
-		}
-		return tx.Model(&models.Register{}).
-			Where("id = ? AND supplement_time IS NOT NULL AND status = ?", award.RegID, models.RegistrationSupplementPending).
-			Update("status", models.RegistrationSupplementWithdrawn).Error
+		return updateSingleAwardSupplement(tx, award.RegID, award.ID, models.RegistrationSupplementWithdrawn, "")
 	})
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
@@ -123,4 +118,16 @@ func WithdrawStudentAward(c *gin.Context) {
 		invalidateDashboard(c.Request.Context())
 		utils.SuccessWithMessage(c, "申报已撤回", nil)
 	}
+}
+
+// The registration status mirrors an award only for a supplement linked to
+// exactly one live award. Every claim always keeps its own audit status.
+func updateSingleAwardSupplement(tx *gorm.DB, regID, awardID uint, status int, reason string) error {
+	if regID == 0 {
+		return nil
+	}
+	return tx.Model(&models.Register{}).Where("id = ? AND supplement_time IS NOT NULL", regID).
+		Where(`NOT EXISTS (SELECT 1 FROM awards
+			WHERE awards.reg_id = registers.id AND awards.id <> ? AND awards.delete_time IS NULL)`, awardID).
+		Updates(map[string]any{"status": status, "reject_reason": reason}).Error
 }

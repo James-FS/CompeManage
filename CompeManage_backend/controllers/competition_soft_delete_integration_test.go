@@ -51,6 +51,23 @@ func TestSoftDeletedCompetitionListsAndStatisticsMySQL(t *testing.T) {
 	active := createCompetition("CLEANUP_ACTIVE", "保留赛事")
 	deleted := createCompetition("CLEANUP_DELETED", "已删除赛事")
 	require.NoError(t, db.Delete(&deleted).Error)
+	t.Run("已删除赛事不出现在个人获奖中且不可补传证明", func(t *testing.T) {
+		a := models.Award{CompID: deleted.ID, ProjectName: "已移除", Status: "approved", Source: "import", AdvisorInfo: "[]"}
+		require.NoError(t, db.Create(&a).Error)
+		require.NoError(t, db.Create(&models.AwardMember{AwardID: a.ID, StudentID: reviewer.ID}).Error)
+		_, w, c := buildGET("/?status=approved")
+		c.Set("user_id", reviewer.ID)
+		c.Set("role_code", "student")
+		GetStudentMyAwardList(c)
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `"total":0`)
+		_, w, c = buildAuthPOSTJSON(gin.H{"update_time": a.UpdatedAt, "proof_urls": []string{}})
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(a.ID)}}
+		c.Set("user_id", reviewer.ID)
+		c.Set("role_code", "student")
+		UpdateStudentAwardProofs(c)
+		require.Equal(t, 404, w.Code, w.Body.String())
+	})
 	removedReg := models.Register{
 		CompID: active.ID, LeaderID: reviewer.ID, Status: 1, AdvisorInfo: "[]", WorkAttachmentUrl: "/static/removed.zip",
 	}
@@ -113,4 +130,44 @@ func TestSoftDeletedCompetitionListsAndStatisticsMySQL(t *testing.T) {
 	require.EqualValues(t, 1, stats.Data.Rows[0]["reg_count"])
 	require.EqualValues(t, 1, stats.Data.Rows[0]["award_team_count"])
 	require.EqualValues(t, 0, stats.Data.Rows[0]["award_count"])
+
+	t.Run("待办按处理入口计数，已结束赛事作为归档分母", func(t *testing.T) {
+		notEnded := models.CompDirectory{CompCode: "NOT_ENDED", CompName: "未结束", ManagerID: admin.ID}
+		require.NoError(t, db.Create(&notEnded).Error)
+		archived := createCompetition("ARCHIVED", "已归档")
+		require.NoError(t, db.Create(&models.Register{CompID: notEnded.ID, LeaderID: reviewer.ID, Status: 3, SupplementTime: &now, AdvisorInfo: "[]"}).Error)
+		require.NoError(t, db.Create(&models.Register{CompID: notEnded.ID, LeaderID: admin.ID, Status: 0, AdvisorInfo: "[]"}).Error)
+		for _, v := range []struct {
+			comp                  uint
+			source, status, proof string
+		}{
+			{notEnded.ID, "supplement", "draft", "missing"}, {archived.ID, "import", "approved", "pending"},
+			{deleted.ID, "supplement", "draft", "missing"}, {active.ID, "supplement", "withdrawn", "missing"},
+		} {
+			require.NoError(t, db.Create(&models.Award{CompID: v.comp, Source: v.source, Status: v.status, ProofStatus: v.proof, AdvisorInfo: "[]"}).Error)
+		}
+		_, w, c := buildGET("/?include_competition_stats=false")
+		c.Set("user_id", admin.ID)
+		c.Set("role_code", "school_admin")
+		GetStatisticsDashboard(c)
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var result struct {
+			Data struct {
+				Summary map[string]any
+				Todos   []todoItem
+			}
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		require.EqualValues(t, 3, result.Data.Summary["pending_audits"])
+		require.EqualValues(t, 50, result.Data.Summary["summary_archive_rate"])
+		require.EqualValues(t, 2, result.Data.Summary["ended_competitions"])
+		todos := map[string]int64{}
+		for _, todo := range result.Data.Todos {
+			todos[todo.Title] = todo.Value
+			if todo.Title == "导入证明待审核" {
+				require.Contains(t, todo.Path, "source=proof")
+			}
+		}
+		require.Equal(t, map[string]int64{"报名待审核": 1, "获奖待审核": 1, "导入证明待审核": 1, "赛事申报待审核": 0, "总结待归档": 1}, todos)
+	})
 }

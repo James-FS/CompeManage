@@ -94,18 +94,16 @@ func TestAwardPartialImportMySQL(t *testing.T) {
 	result = invoke(comp.ID, users[1].ID, rows)
 	require.Zero(t, result.Success)
 	require.Equal(t, 13, result.Existing)
-	// Both members of a conflicting team are skipped, even if the conflicting row has a bad student.
+	// 不同奖次独立校验，另一奖次的学号错误不能拦截有效获奖。
 	conflictComp := newComp("PARTIAL_CONFLICT")
 	conflictRows := append([]AwardImportRow(nil), rows[:3]...)
 	conflictRows[1].AwardName = "二等奖"
 	conflictRows[1].StudentNumber = "无效学号"
 	conflictRows[2].ProjectName = "无冲突团队"
 	result = invoke(conflictComp.ID, users[0].ID, conflictRows)
-	require.Equal(t, 1, result.Success)
-	require.Equal(t, 2, result.Failed)
-	for _, row := range result.Rows[:2] {
-		require.Contains(t, row.Error, "同一团队")
-	}
+	require.Equal(t, 2, result.Success)
+	require.Equal(t, 1, result.Failed)
+	require.Contains(t, result.Rows[1].Error, "学号不存在")
 	// Invalid shared metadata also blocks the whole team.
 	conflictRows[1].AwardName = "一等奖"
 	conflictRows[1].AwardMonth = "错误日期"
@@ -124,10 +122,32 @@ func TestAwardPartialImportMySQL(t *testing.T) {
 	result = invoke(newComp("PARTIAL_CROSS").ID, users[0].ID, []AwardImportRow{rows[0], crossTeam, rows[1]})
 	require.Equal(t, 3, result.Success)
 	require.Zero(t, result.Failed)
-	// Historical team conflicts must not prevent unrelated teams from being imported.
-	existingConflict := rows[0]
-	existingConflict.AwardName = "二等奖"
-	result = invoke(comp.ID, users[1].ID, []AwardImportRow{existingConflict, rows[1]})
+	// 重导旧奖项时仅追加新的获奖，成员不能跨奖次合并。
+	second := rows[0]
+	second.AwardName = "二等奖"
+	result = invoke(comp.ID, users[1].ID, []AwardImportRow{second, rows[1]})
+	require.Equal(t, 1, result.Success)
+	require.Equal(t, 1, result.Existing)
+	require.Zero(t, result.Failed)
+	same := newComp("LEGACY_MULTI")
+	first := rows[0]
+	national := first
+	national.Category = "国家级"
+	multi := []AwardImportRow{national, first, second, first}
+	result = invoke(same.ID, users[1].ID, multi)
+	require.Zero(t, result.Failed)
+	require.Equal(t, 3, result.Success)
+	require.Equal(t, 1, result.Existing)
+	result = invoke(same.ID, users[1].ID, multi)
 	require.Zero(t, result.Success)
-	require.Equal(t, 2, result.Failed)
+	require.Equal(t, 4, result.Existing)
+	var saved []models.Award
+	require.NoError(t, db.Where("comp_id=?", same.ID).Preload("Members").Find(&saved).Error)
+	var grades []string
+	for _, a := range saved {
+		require.Len(t, a.Members, 1)
+		require.Equal(t, users[0].ID, a.Members[0].StudentID)
+		grades = append(grades, a.AwardLevel)
+	}
+	require.ElementsMatch(t, []string{"国家级一等奖", "省级一等奖", "省级二等奖"}, grades)
 }

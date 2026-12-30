@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"CompeManage_backend/models"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -47,20 +48,54 @@ func filterAwardAuditLeader(q *gorm.DB, keyword string) *gorm.DB {
 			ELSE audit_user.username END AS BINARY), ?) > 0)`, keyword, keyword)
 }
 
+const activeAwardCompetition = "EXISTS (SELECT 1 FROM comp_directories cd WHERE cd.id = awards.comp_id AND cd.delete_time IS NULL)"
+
+// 管理入口保留原始名单。看板显式传 award_year，空值表示全部获奖年份。
+func competitionAwardRows(c *gin.Context, db *gorm.DB, compID uint) (*gorm.DB, bool) {
+	q := db.Model(&models.Award{}).Where("awards.comp_id = ? AND awards.status IN ?", compID, awardExportFilterStatus())
+	if _, fromStats := c.GetQuery("award_year"); fromStats {
+		year, ok := readAwardYear(c, "award_year")
+		if !ok {
+			return nil, false
+		}
+		q = q.Where("awards.id IN (?)", countedAwardIDs(db, year).Where("src.comp_id = ?", compID))
+	}
+	return q, true
+}
+
 func filterCompetitionAwards(q *gorm.DB, c *gin.Context) *gorm.DB {
 	if track := strings.TrimSpace(c.Query("track")); track != "" {
 		q = q.Where("awards.track = ?", track)
 	}
+	// 与统计判重使用相同的实际奖级，兼顾只保存了合并等级的历史记录。
 	switch category := c.Query("category"); category {
-	case "校级":
-		q = q.Where("awards.award_category IN ?", []string{"校级", "校赛"})
 	case "国家级":
-		q = q.Where("awards.award_category IN ?", []string{"国家级", "国际级"})
-	case "":
+		q = q.Where("LEFT(("+awardLevelSQL+"),3) IN ?", []string{"国家级", "国际级"})
 	default:
-		q = q.Where("awards.award_category = ?", category)
+		q = filterAwardCategory(q, category)
 	}
-	if level := c.Query("level"); level != "" {
+	q = filterAwardGrade(q, c.Query("level"))
+	keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
+	if keyword == "" {
+		return q
+	}
+
+	return filterAwardListKeyword(q, keyword)
+}
+
+func filterAwardCategory(q *gorm.DB, category string) *gorm.DB {
+	switch category {
+	case "":
+		return q
+	case "校级", "校赛":
+		return q.Where("LEFT(("+awardLevelSQL+"),2) IN ?", []string{"校级", "校赛"})
+	default:
+		return q.Where("INSTR(("+awardLevelSQL+"),?) = 1", category)
+	}
+}
+
+func filterAwardGrade(q *gorm.DB, level string) *gorm.DB {
+	if level != "" {
 		var aliases []string
 		switch level {
 		case "特等奖", "特等":
@@ -77,16 +112,15 @@ func filterCompetitionAwards(q *gorm.DB, c *gin.Context) *gorm.DB {
 		conditions := make([]string, len(aliases))
 		args := make([]any, len(aliases))
 		for i, alias := range aliases {
-			conditions[i] = "INSTR(CAST(REGEXP_REPLACE(awards.award_name, '[[:space:]　（）()]', '') AS BINARY), ?) > 0"
+			conditions[i] = "INSTR(CAST(REGEXP_REPLACE((" + awardLevelSQL + "), '[[:space:]　（）()]', '') AS BINARY), ?) > 0"
 			args[i] = alias
 		}
 		q = q.Where("("+strings.Join(conditions, " OR ")+")", args...)
 	}
-	keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
-	if keyword == "" {
-		return q
-	}
+	return q
+}
 
+func filterAwardListKeyword(q *gorm.DB, keyword string) *gorm.DB {
 	memberMatch := `SELECT 1 FROM award_members search_member
 		WHERE search_member.award_id = awards.id AND search_member.delete_time IS NULL
 		AND INSTR(CAST(LOWER(CONCAT(COALESCE(search_member.name, ''), ' ',

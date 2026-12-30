@@ -33,12 +33,12 @@ func ExportAwardReport(c *gin.Context) {
 	filter := awardExportFilter{year: year, competitionFilters: readCompetitionFilters(c)}
 	projRows, err := buildAwardProjectRows(ctx, scope, filter)
 	if err != nil {
-		utils.InternalServerError(c, "查询获奖项目失败", err)
+		awardExportQueryError(c, "查询获奖项目失败", err)
 		return
 	}
 	stuRows, err := buildAwardStudentRows(ctx, scope, filter)
 	if err != nil {
-		utils.InternalServerError(c, "查询获奖学生失败", err)
+		awardExportQueryError(c, "查询获奖学生失败", err)
 		return
 	}
 	summaryRows, err := buildAwardSummaryRows(ctx, scope, filter)
@@ -242,9 +242,10 @@ func awardSummaryBucket(category, awardText string) int {
 // 汇总表按赛事 ID 分组，等级列取实际获奖类别。合计按奖项计，不按成员计。
 func buildAwardSummaryRows(ctx context.Context, scope *UserAccessScope, filter awardExportFilter) ([][]interface{}, error) {
 	q := database.DB.WithContext(ctx).Table("awards a").
-		Select("cd.id AS comp_id, cd.comp_name, comp_manager.college AS college_name, cdp.participant_type, a.award_name, a.award_level, a.award_category").
+		Select("cd.id AS comp_id, cd.comp_name, COALESCE(NULLIF(TRIM(comp_manager.college), ''), host.name) AS college_name, cdp.participant_type, a.award_name, a.award_level, a.award_category").
 		Joins("JOIN comp_directories cd ON cd.id = a.comp_id AND cd.delete_time IS NULL").
 		Joins("LEFT JOIN users comp_manager ON comp_manager.id = cd.manager_id AND comp_manager.delete_time IS NULL").
+		Joins("LEFT JOIN colleges host ON host.id = cd.college_id").
 		Joins("LEFT JOIN comp_details cdp ON cdp.comp_id = a.comp_id AND cdp.delete_time IS NULL").
 		Order("comp_manager.college ASC, cd.comp_name ASC, cd.year ASC, cd.id ASC, a.id ASC")
 	ids := countedAwardIDs(q, filter.year).Joins("JOIN comp_directories cd ON cd.id = src.comp_id AND cd.delete_time IS NULL")

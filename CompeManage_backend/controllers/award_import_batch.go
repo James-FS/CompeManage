@@ -15,14 +15,45 @@ import (
 
 const awardImportBatchSize = 500
 
-// Validate shared team fields before looking at individual students, so a
-// conflicting row cannot silently leave the first member's team imported.
+// 旧逐人 JSON 的同名项目可分次获奖。project_key 仍只索引名称，写入和成员去重使用完整奖项。
+type legacyAwardGroup struct{ project, track, month, category, grade string }
+
+func (r AwardImportRow) legacyGroup() legacyAwardGroup {
+	return legacyAwardGroup{r.ProjectName, r.Track, r.AwardMonth, r.Category, r.AwardName}
+}
+
+func (data *awardImportLookup) matchingLegacyAwards(row AwardImportRow) []models.Award {
+	key := database.AwardProjectKey(row.ProjectName)
+	awards := append([]models.Award(nil), data.awards[key]...)
+	awards = append(awards, data.legacyAwards[row.ProjectName]...)
+	matches := awards[:0]
+	for _, a := range awards {
+		if a.Status == "withdrawn" {
+			continue
+		}
+		// 无日期的历史记录交给原有冲突校验，不能推断为另一次获奖。
+		if a.AwardTime != nil {
+			category := awardExportCategory(a.AwardCategory, a.AwardLevel)
+			name := awardGradeHint(a.AwardName, a.AwardLevel)
+			if category != "" && name != "" && (category != row.Category || name != row.AwardName || a.AwardTime.Format("2006-01") != row.AwardMonth || a.Track != row.Track) {
+				continue
+			}
+		}
+		matches = append(matches, a)
+	}
+	return matches
+}
+
+// 先在副本上标准化团队共有字段。共有字段出错时整组提示，逐人检查沿用本次解析结果。
 func validateAwardImportTeams(data *awardImportLookup, rows []AwardImportRow) map[string]string {
 	errorsByTeam := map[string]string{}
-	firstRows := map[string]AwardImportRow{}
+	teachersByGroup := map[legacyAwardGroup]string{}
 	advisorCache := map[string][]models.AdvisorInfo{}
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
+		row.Resolved = nil
 		row.ProjectName = strings.TrimSpace(row.ProjectName)
+		row.Track = strings.TrimSpace(row.Track)
 		if row.ProjectName == "" {
 			continue
 		}
@@ -31,17 +62,16 @@ func validateAwardImportTeams(data *awardImportLookup, rows []AwardImportRow) ma
 			continue
 		}
 		fail := func(message string) { errorsByTeam[key] = "该团队未导入:" + message }
-		if utf8.RuneCountInString(row.ProjectName) > 255 || utf8.RuneCountInString(row.AwardName) > 100 {
+		if utf8.RuneCountInString(row.ProjectName) > 255 || utf8.RuneCountInString(row.Track) > 255 || utf8.RuneCountInString(row.AwardName) > 100 {
 			fail("项目或奖项超出长度限制")
 			continue
 		}
-		var err error
-		row.Category, err = normalizeAwardCategory(row.Category)
+		category, err := normalizeAwardCategory(row.Category)
 		if err != nil {
 			fail(err.Error())
 			continue
 		}
-		row.AwardName, err = normalizeAwardName(row.AwardName)
+		grade, err := normalizeAwardName(row.AwardName)
 		if err != nil {
 			fail(err.Error())
 			continue
@@ -51,7 +81,7 @@ func validateAwardImportTeams(data *awardImportLookup, rows []AwardImportRow) ma
 			fail(err.Error())
 			continue
 		}
-		row.AwardMonth = month.Format("2006-01")
+		row.Category, row.AwardName, row.AwardMonth = category, grade, month.Format("2006-01")
 		row.AdvisorUsernames = normalizeAdvisorList(row.AdvisorUsernames)
 		row.AdvisorColleges = normalizeAdvisorList(row.AdvisorColleges)
 		if row.AdvisorUsernames != "" {
@@ -64,14 +94,14 @@ func validateAwardImportTeams(data *awardImportLookup, rows []AwardImportRow) ma
 				}
 				advisorCache[cacheKey] = pairs
 			}
+			row.Resolved = advisorCache[cacheKey]
 		}
-		if first, ok := firstRows[key]; ok && (first.Category != row.Category || first.AwardName != row.AwardName || first.AwardMonth != row.AwardMonth || first.AdvisorUsernames != row.AdvisorUsernames) {
-			fail("同一团队的获奖类别、等级、时间或指导教师不一致")
+		if first, ok := teachersByGroup[row.legacyGroup()]; ok && first != row.AdvisorUsernames {
+			fail("同一团队同一奖项的指导教师不一致")
 			continue
 		}
-		firstRows[key] = row
-		awards := append([]models.Award(nil), data.awards[key]...)
-		awards = append(awards, data.legacyAwards[row.ProjectName]...)
+		teachersByGroup[row.legacyGroup()] = row.AdvisorUsernames
+		awards := data.matchingLegacyAwards(*row)
 		if len(awards) > 1 {
 			fail("历史同名奖项冲突，请校级管理员先更正项目名称")
 			continue
@@ -80,20 +110,11 @@ func validateAwardImportTeams(data *awardImportLookup, rows []AwardImportRow) ma
 			continue
 		}
 		award := awards[0]
-		if award.Status != "approved" {
+		if award.Status != awardExportApprovedStatus && award.Status != awardExportLegacyStatus {
 			fail("该团队已有待审核或驳回奖项，不能通过导入覆盖")
 			continue
 		}
-		name, err := normalizeAwardName(award.AwardName)
-		if err != nil {
-			name = award.AwardName
-		}
-		storedMonth := ""
-		if award.AwardTime != nil {
-			storedMonth = award.AwardTime.Format("2006-01")
-		}
-		storedCategory, _ := normalizeAwardCategory(award.AwardCategory)
-		if storedCategory != row.Category || name != row.AwardName || storedMonth != row.AwardMonth {
+		if award.AwardTime == nil || awardExportCategory(award.AwardCategory, award.AwardLevel) == "" || awardGradeHint(award.AwardName, award.AwardLevel) == "" {
 			fail("与已有团队的类别、等级或时间冲突，请先更正团队奖项")
 			continue
 		}
@@ -200,7 +221,7 @@ func loadAwardImportLookup(tx *gorm.DB, compID uint, rows []AwardImportRow) (*aw
 			keys = append(keys, database.AwardProjectKey(project))
 		}
 		var awards []models.Award
-		if err := tx.Where("comp_id = ? AND (project_key IN ? OR (project_key IS NULL AND project_name IN ?))", compID, keys, projects[start:end]).Where("import_row_key IS NULL").Find(&awards).Error; err != nil {
+		if err := tx.Where("comp_id = ? AND (project_key IN ? OR (project_key IS NULL AND project_name IN ?))", compID, keys, projects[start:end]).Find(&awards).Error; err != nil {
 			return nil, err
 		}
 		for _, award := range awards {
@@ -230,7 +251,8 @@ func loadAwardImportLookup(tx *gorm.DB, compID uint, rows []AwardImportRow) (*aw
 			ID       uint
 			LeaderID uint
 		}
-		if err := tx.Model(&models.Register{}).Select("id, leader_id").Where("comp_id = ? AND status IN ? AND leader_id IN ?", compID, []int{1, 4}, chunk).Find(&leaders).Error; err != nil {
+		if err := tx.Model(&models.Register{}).Select("id, leader_id").Where("comp_id = ? AND status IN ? AND leader_id IN ?", compID, []int{1, 4}, chunk).
+			Where("supplement_time IS NULL").Find(&leaders).Error; err != nil {
 			return nil, err
 		}
 		addReg := func(studentID, regID uint) {
@@ -251,6 +273,7 @@ func loadAwardImportLookup(tx *gorm.DB, compID uint, rows []AwardImportRow) (*aw
 			Joins("JOIN reg_members ON reg_members.reg_id = registers.id").
 			Joins("JOIN users ON users.username = reg_members.username AND users.delete_time IS NULL").
 			Where("registers.comp_id = ? AND registers.status IN ? AND users.id IN ?", compID, []int{1, 4}, chunk).
+			Where("registers.supplement_time IS NULL").
 			Find(&members).Error; err != nil {
 			return nil, err
 		}
@@ -288,21 +311,23 @@ func loadAwardImportLookup(tx *gorm.DB, compID uint, rows []AwardImportRow) (*aw
 
 // Called inside the import transaction, after every row has passed validation.
 func writeAwardImportRows(tx *gorm.DB, scope *UserAccessScope, compID uint, rows []AwardImportRow) (created, existing, teams int, err error) {
-	groupIDs, firstRows := map[string]uint{}, map[string]AwardImportRow{}
-	keys := []string{}
+	groupIDs, firstRows := map[legacyAwardGroup]uint{}, map[legacyAwardGroup]AwardImportRow{}
+	keys := []legacyAwardGroup{}
+	var createdKeys []legacyAwardGroup
 	newAwards := []models.Award{}
 	for _, row := range rows {
-		key := database.AwardProjectKey(row.ProjectName)
+		key := row.legacyGroup()
 		if _, ok := firstRows[key]; ok {
 			continue
 		}
 		keys = append(keys, key)
 		firstRows[key] = row
 		groupIDs[key] = row.AwardID
+		projectKey := database.AwardProjectKey(row.ProjectName)
 		if row.AwardID != 0 {
 			// Only legacy awards need a key backfill.
 			if row.NeedsProjectKey {
-				if err = tx.Model(&models.Award{}).Where("id = ? AND project_key IS NULL", row.AwardID).Update("project_key", key).Error; err != nil {
+				if err = tx.Model(&models.Award{}).Where("id = ? AND project_key IS NULL", row.AwardID).Update("project_key", projectKey).Error; err != nil {
 					return
 				}
 			}
@@ -314,14 +339,15 @@ func writeAwardImportRows(tx *gorm.DB, scope *UserAccessScope, compID uint, rows
 		if advisorInfo == "" {
 			advisorInfo = advisorInfoForImport(row.AdvisorUsernames, row.AdvisorColleges)
 		}
-		newAwards = append(newAwards, models.Award{MembersMigrated: true, CompID: compID, ProjectName: row.ProjectName, ProjectKey: &key, AwardCategory: row.Category, AwardName: row.AwardName, AwardLevel: row.Category + row.AwardName, AwardTime: &month, Status: "approved", Source: "import", AuditTime: &now, LevelRank: 99, AdvisorInfo: advisorInfo})
+		createdKeys = append(createdKeys, key)
+		newAwards = append(newAwards, models.Award{MembersMigrated: true, CompID: compID, ProjectName: row.ProjectName, Track: row.Track, ProjectKey: &projectKey, AwardCategory: row.Category, AwardName: row.AwardName, AwardLevel: row.Category + row.AwardName, AwardTime: &month, Status: "approved", Source: "import", AuditTime: &now, LevelRank: 99, AdvisorInfo: advisorInfo})
 	}
 	if len(newAwards) > 0 {
 		if err = tx.CreateInBatches(&newAwards, awardImportBatchSize).Error; err != nil {
 			return
 		}
-		for _, award := range newAwards {
-			groupIDs[*award.ProjectKey] = award.ID
+		for i, award := range newAwards {
+			groupIDs[createdKeys[i]] = award.ID
 		}
 	}
 	// Fetch advisor presence once per chunk; fill each team only once.
@@ -369,7 +395,7 @@ func writeAwardImportRows(tx *gorm.DB, scope *UserAccessScope, compID uint, rows
 			continue
 		}
 		uid := scope.UserID
-		members = append(members, models.AwardMember{AwardID: groupIDs[database.AwardProjectKey(row.ProjectName)], StudentID: row.UserID, RegID: row.RegID, Name: row.Name, StudentNumber: row.StudentNumber, College: row.College, Major: row.Major, Class: row.Class, Remark: row.Remark, SubmittedCollegeID: scope.ManagedCollegeID, SubmittedBy: &uid})
+		members = append(members, models.AwardMember{AwardID: groupIDs[row.legacyGroup()], StudentID: row.UserID, RegID: row.RegID, Name: row.Name, StudentNumber: row.StudentNumber, College: row.College, Major: row.Major, Class: row.Class, Remark: row.Remark, SubmittedCollegeID: scope.ManagedCollegeID, SubmittedBy: &uid})
 		if row.RegID != nil && !seenRegs[*row.RegID] {
 			seenRegs[*row.RegID] = true
 			regIDs = append(regIDs, *row.RegID)

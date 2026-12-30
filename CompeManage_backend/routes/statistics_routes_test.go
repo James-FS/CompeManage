@@ -38,7 +38,7 @@ func TestStatisticsRoutesUseCurrentSchoolAdminRole(t *testing.T) {
 	})
 	const overview = "/api/statistics/dashboard"
 	const competitions = "/api/statistics/dashboard/competitions"
-	cacheKey := middleware.VersionedCacheKey(t.Context(), middleware.DashboardCache, "v7:1:school_admin:0:m6:y")
+	cacheKey := middleware.VersionedCacheKey(t.Context(), middleware.DashboardCache, "v9:1:school_admin:0:m6:y")
 	require.NotEmpty(t, cacheKey)
 	require.NoError(t, client.Set(t.Context(), cacheKey, `{"total_competitions":7}`, time.Minute).Err())
 

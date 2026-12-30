@@ -59,7 +59,7 @@ func TestAwardExportProjectParticipationMySQL(t *testing.T) {
 	for _, row := range rows[2026] {
 		labels[row[3].(string)] = row[11].(string)
 	}
-	require.Equal(t, map[string]string{"个人获奖": "个人", "团队获奖": "团体", "旧获奖记录": "团体"}, labels)
+	require.Equal(t, map[string]string{"个人获奖": "个人", "团队获奖": "团体", "旧获奖记录": ""}, labels)
 	f, err := buildAwardExportWorkbook("projects", "2026", "", rows)
 	require.NoError(t, err)
 	defer f.Close()
@@ -256,7 +256,7 @@ func TestAwardExportProjectsGroupsMembersAndJoinsTeacherRows(t *testing.T) {
 	mock.ExpectQuery(`SELECT .* FROM .award_advisor.*award_id IN`).WithArgs(1, 3).
 		WillReturnRows(sqlmock.NewRows([]string{"award_id", "username", "name", "college", "sort"}).
 			AddRow(1, "T2023010", "刘老师", "计算机学院", 0))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT am.award_id, am.name, am.college, am.submitted_college_id, sc.name AS submitted_college_name FROM award_members am LEFT JOIN colleges sc ON sc.id = am.submitted_college_id WHERE (am.award_id IN")).WithArgs(1, 3).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT am.award_id, am.name, am.college FROM award_members am WHERE (am.award_id IN")).WithArgs(1, 3).
 		WillReturnRows(sqlmock.NewRows([]string{"award_id", "name", "college", "submitted_college_id", "submitted_college_name"}).
 			AddRow(1, "张三", "学院甲", nil, "").AddRow(1, "李四", "学院乙", nil, "").AddRow(3, "王五", "学院丙", nil, ""))
 	_, w, c := buildGET("/api/award/export/projects?year=2025")

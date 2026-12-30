@@ -14,6 +14,8 @@ import (
 
 func TestAwardMergeProofMySQL(t *testing.T) {
 	db := newAwardMySQLTestDB(t)
+	ensureRedisForUserList(t)
+	require.NoError(t, db.AutoMigrate(&models.Summary{}, &models.CompDeclaration{}))
 	students := []models.User{{Username: "001", Realname: "甲", College: "学院", Major: "专业", IdentityType: "student"}, {Username: "002", Realname: "乙", College: "学院", Major: "专业", IdentityType: "student"}}
 	require.NoError(t, db.Create(&students).Error)
 	admin := models.User{Username: "admin", Realname: "管理员", IdentityType: "staff"}
@@ -81,6 +83,8 @@ func TestAwardMergeProofMySQL(t *testing.T) {
 	require.Len(t, preview.PossibleDuplicates, 1, preview.Error)
 	target := preview.PossibleDuplicates[0]
 	require.True(t, target.CanMerge)
+	require.Len(t, target.Members, 2)
+	require.Equal(t, files, target.ProofURLs)
 	row.DuplicateAwardIDs = []uint{target.ID}
 	row.DuplicateDecision = "merge"
 	row.MergeVersion = &target.UpdatedAt
@@ -91,6 +95,8 @@ func TestAwardMergeProofMySQL(t *testing.T) {
 	require.Equal(t, 200, denied.Code, denied.Body.String())
 	require.Contains(t, denied.Body.String(), "无权合并")
 	require.NotContains(t, denied.Body.String(), "原项目")
+	require.NotContains(t, denied.Body.String(), files[0])
+	require.NotContains(t, denied.Body.String(), `"members":`)
 	members = "001"
 	require.Equal(t, "failed", run(ImportUnifiedAward).ImportStatus)
 	members = "002,001"
@@ -115,11 +121,26 @@ func TestAwardMergeProofMySQL(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, people[comp.Year], 2)
 	require.Equal(t, "确认项目", people[comp.Year][0][7])
+	checkDashboard := func(pending int) {
+		t.Helper()
+		w := invoke("GET", "/?include_competition_stats=false", "school_admin", admin.ID, nil, 0, nil, GetStatisticsDashboard)
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var out struct {
+			Data struct{ Summary map[string]int }
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		require.Equal(t, pending, out.Data.Summary["pending_audits"])
+		require.Equal(t, 1, out.Data.Summary["total_awards"])
+		require.Equal(t, 2, out.Data.Summary["total_award_students"])
+	}
+	checkDashboard(1)
 	save(admin.ID, files, 403)
 	save(students[0].ID, []string{}, 200)
+	checkDashboard(0)
 	require.Empty(t, a.ProofAttachments())
 	save(students[1].ID, files, 400)
 	save(students[0].ID, files, 200)
+	checkDashboard(1)
 	w := invoke("GET", "/?source=proof&status=0", "school_admin", admin.ID, nil, 0, nil, GetAwardAuditList)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), files[1])
@@ -134,10 +155,13 @@ func TestAwardMergeProofMySQL(t *testing.T) {
 	require.Equal(t, 403, denied.Code, denied.Body.String())
 	old := a.UpdatedAt
 	audit("rejected", old, 200)
+	checkDashboard(0)
 	require.Equal(t, "approved", a.Status)
 	save(students[0].ID, files[1:], 200)
+	checkDashboard(1)
 	audit("approved", old, 409)
 	audit("approved", a.UpdatedAt, 200)
+	checkDashboard(0)
 	save(students[0].ID, []string{}, 403)
 	save(students[1].ID, files, 403)
 	require.Equal(t, files[1:], a.ProofAttachments())
@@ -149,6 +173,7 @@ func TestAwardMergeProofMySQL(t *testing.T) {
 	reload()
 	save(students[0].ID, files, 403)
 	members = "001"
+	row.ParticipationType = "individual"
 	row.ImportRowKey = "second"
 	row.ProjectName = "另一项目更正"
 	row.MergeAwardID = a.ID

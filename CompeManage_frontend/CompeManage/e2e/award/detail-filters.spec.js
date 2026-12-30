@@ -53,6 +53,7 @@ async function setup(page, opts = {}) {
       const list = current ? filtered.slice((current - 1) * size, current * size) : filtered
       await route.fulfill({ json: { code: 200, data: {
         list, team_count: filtered.length, student_count: filtered.reduce((count, team) => count + team.members.length, 0),
+        unique_student_count: new Set(filtered.flatMap(team => team.members.map(member => member.student_id))).size,
       } } })
       return
     }
@@ -64,7 +65,7 @@ async function setup(page, opts = {}) {
   })
   await page.goto('/#/award/detail/7')
   if (!opts.detailFail && !opts.awardsFail) {
-    await expect(page.getByText(`${opts.many ? 12 : 6} 个团队项目`)).toBeVisible()
+    await expect(page.getByText(`${opts.many ? 12 : 6} 项 ·`)).toBeVisible()
   }
   return page
 }
@@ -141,7 +142,7 @@ test('获奖名单只加载当前页，导出请求保留筛选并读取全部�
   await expect.poll(() => rowCount(page)).toBe(2)
 
   await page.getByPlaceholder('搜索项目、姓名、学号、学院或指导老师').fill('分页项目 1')
-  await expect(page.getByText('4 个团队项目')).toBeVisible()
+  await expect(page.getByText('4 项 ·')).toBeVisible()
   const exportRequest = page.waitForRequest(req => {
     const url = new URL(req.url())
     return url.pathname === '/api/award/comp-awards' && !url.searchParams.has('page')

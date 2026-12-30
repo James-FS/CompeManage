@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, shallowRef, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { init, use } from 'echarts/core'
 import { BarChart, LineChart, PieChart as PieSeries } from 'echarts/charts'
@@ -35,6 +35,8 @@ const trendRangeError = ref('')
 const statisticsRequestSequence = ref(0)
 
 const reportYear = ref(String(new Date().getFullYear()))
+const loadedOverviewYear = ref(null)
+const overviewReady = computed(() => loadedOverviewYear.value === (reportYear.value || ''))
 const awardCategories = ref({})
 const categoryRows = computed(() =>
   ['国家级', '省部级', '省级', '校级', '国际级', '未分类']
@@ -44,12 +46,16 @@ const categoryRows = computed(() =>
 const stats = reactive({
   totalCompetitions: 0,
   totalRegistrations: 0,
+  totalSupplementRegistrations: 0,
+  pendingRegistrations: 0,
   pendingAudits: 0,
   totalAwards: 0,
   totalAwardStudents: 0,
-  registrationPassRate: 0,
+  uniqueAwardStudents: 0,
+  registrationPassRate: null,
   summaryArchiveRate: 0
 })
+const noEndedCompetitions = ref(false)
 
 const todoList = ref([])
 const competitionStats = ref([])
@@ -196,8 +202,8 @@ const renderCollegeBarChart = (barData) => {
 
 const processStageDefinitions = [
   { name: '已申报', unit: '申报记录' },
-  { name: '已报名', unit: '报名记录' },
-  { name: '已获奖', unit: '团队奖项' },
+  { name: '已报名', unit: '普通报名记录' },
+  { name: '已获奖', unit: '获奖项目' },
   { name: '已归档总结', unit: '总结记录' }
 ]
 const processStageStats = ref(processStageDefinitions.map((stage) => ({ ...stage, value: 0 })))
@@ -228,35 +234,41 @@ const getCompetitionName = (item) => normalizeText(item?.comp_name || item?.name
 const getCompetitionCollege = (item) => normalizeCollegeText(item?.college_name)
 
 const collegeFilterOptions = computed(() => {
-  const options = collegeList.value.length
-    ? collegeList.value.map(item => item.name)
-    : competitionCollegeOptions.value
-  return [...new Set(options.map(normalizeCollegeText).filter(Boolean))]
+  const options = [...collegeList.value.map(item => item.name), ...competitionCollegeOptions.value]
+  return [...new Set([...options.map(normalizeCollegeText), '-'])]
 })
+const collegeFilterLabel = value => value === '-' ? '负责人单位未填' : value
 
 const chartCompetitionStats = computed(() => competitionRanking.value.slice(0, chartLimit.value))
 const detailSearchParams = computed(() => ({
-  year: reportYear.value,
+  year: reportYear.value || '',
   name: detailSearchName.value,
   level: detailFilters.level,
   college: detailFilters.college,
 }))
+const loadedDetailParams = shallowRef(null)
+const detailReady = computed(() => loadedDetailParams.value === detailSearchParams.value
+  && detailSearchName.value === normalizeText(detailFilters.name) && !detailLoading.value)
 let detailRequest = 0
 let rankingRequest = 0
 
 const fetchCompetitionStats = async () => {
   const request = ++detailRequest
+  const params = detailSearchParams.value
   detailLoading.value = true
   detailError.value = ''
+  loadedDetailParams.value = null
+  competitionStats.value = []
   try {
     const res = await api.getDashboardCompetitionStats({
-      ...detailSearchParams.value,
+      ...params,
       page: detailCurrentPage.value,
       page_size: detailPageSize.value,
       sort: tableSort.prop,
       order: tableSort.order,
     })
     if (request !== detailRequest) return
+    loadedDetailParams.value = params
     competitionStats.value = safeArray(res.data?.list)
     detailTotal.value = safeNumber(res.data?.total)
     const lastPage = Math.max(1, Math.ceil(detailTotal.value / detailPageSize.value))
@@ -275,6 +287,8 @@ const fetchCompetitionRanking = async () => {
   const request = ++rankingRequest
   rankingLoading.value = true
   rankingError.value = ''
+  competitionRanking.value = []
+  awardCompetitionCount.value = 0
   try {
     const res = await api.getDashboardCompetitionStats({
       ...detailSearchParams.value,
@@ -377,10 +391,11 @@ watch(chartCompetitionStats, () => nextTick(renderCompBarChart))
 // —— 一键导出上报 Excel（附件1+附件2+汇总表） ——
 const exportingReport = ref(false)
 const exportReport = async () => {
+  if (!detailReady.value) return
+  const { year, ...filters } = loadedDetailParams.value
   exportingReport.value = true
   try {
-    const year = reportYear.value
-    const res = await api.exportAwardReport(year, { ...detailFilters })
+    const res = await api.exportAwardReport(year, filters)
     if (res.type?.includes('application/json')) {
       const errorJson = JSON.parse(await res.text())
       ElMessage.error(errorJson.message || errorJson.msg || '导出失败')
@@ -404,7 +419,7 @@ const buildTrendOption = (months, regSeries, awardSeries) => {
   return {
     title: { text: `近${months.length}个月`, textStyle: { fontSize: 13, color: '#667085' } },
     tooltip: { trigger: 'axis' },
-    legend: { data: ['报名记录', '已通过团队奖项'], right: 10, top: 8 },
+    legend: { data: ['普通报名记录', '已通过获奖项目'], right: 10, top: 8 },
     grid: { left: 48, right: 20, bottom: 35, top: 44 },
     xAxis: {
       type: 'category',
@@ -420,7 +435,7 @@ const buildTrendOption = (months, regSeries, awardSeries) => {
     },
     series: [
       {
-        name: '报名记录',
+        name: '普通报名记录',
         type: 'line',
         symbol: 'circle',
         symbolSize: 6,
@@ -429,7 +444,7 @@ const buildTrendOption = (months, regSeries, awardSeries) => {
         lineStyle: { color: '#2580BD', width: 2 }
       },
       {
-        name: '已通过团队奖项',
+        name: '已通过获奖项目',
         type: 'line',
         symbol: 'diamond',
         symbolSize: 7,
@@ -459,12 +474,16 @@ const normalizeDashboardPayload = (payload) => {
 
   stats.totalCompetitions = safeNumber(summary.total_competitions)
   stats.totalRegistrations = safeNumber(summary.total_registrations)
+  stats.totalSupplementRegistrations = safeNumber(summary.total_supplement_registrations)
+  stats.pendingRegistrations = safeNumber(summary.pending_registrations)
   stats.pendingAudits = safeNumber(summary.pending_audits)
   awardCategories.value = payload.award_categories
   stats.totalAwards = safeNumber(summary.total_awards)
   stats.totalAwardStudents = safeNumber(summary.total_award_students)
-  stats.registrationPassRate = safeNumber(summary.registration_pass_rate)
+  stats.uniqueAwardStudents = safeNumber(summary.unique_award_students)
+  stats.registrationPassRate = summary.registration_pass_rate ?? null
   stats.summaryArchiveRate = safeNumber(summary.summary_archive_rate)
+  noEndedCompetitions.value = summary.ended_competitions === 0
 
   todoList.value = safeArray(payload?.todos)
   competitionCollegeOptions.value = safeArray(payload?.competition_colleges)
@@ -487,7 +506,8 @@ const normalizeDashboardPayload = (payload) => {
 
   renderLevelPieChart(pieData)
   renderCollegeBarChart({ labels: barLabels, values: barValues })
-  renderTrendChart(trendMonths, trendRegs, trendAwards)
+  if (trendRangeError.value) renderTrendChart([], [], [])
+  else renderTrendChart(trendMonths, trendRegs, trendAwards)
 
   const funnelData = safeArray(payload?.funnel).map((item) => ({
     name: item.name,
@@ -498,6 +518,7 @@ const normalizeDashboardPayload = (payload) => {
 
 const fetchStatistics = async ({ showLoading = true, showTrendLoading = false } = {}) => {
   const requestSequence = ++statisticsRequestSequence.value
+  const year = reportYear.value || ''
   if (showLoading) {
     loading.value = true
     overviewError.value = ''
@@ -510,7 +531,7 @@ const fetchStatistics = async ({ showLoading = true, showTrendLoading = false } 
   try {
     const dashboardRes = await api.getStatisticsDashboard({
       months: trendMonthsRange.value,
-      year: reportYear.value,
+      year,
       include_competition_stats: false,
     })
     if (requestSequence !== statisticsRequestSequence.value) return
@@ -518,13 +539,14 @@ const fetchStatistics = async ({ showLoading = true, showTrendLoading = false } 
       const returnedMonths = safeArray(dashboardRes.data?.trend?.months).length
       if (returnedMonths !== trendMonthsRange.value) {
         trendRangeError.value = `所选近 ${trendMonthsRange.value} 个月，但接口返回 ${returnedMonths} 个月数据；请重启后端后重试。`
-        renderTrendChart([], [], [])
         ElMessage.warning(trendRangeError.value)
-        return
+      } else {
+        trendRangeError.value = ''
       }
       await nextTick()
       if (requestSequence !== statisticsRequestSequence.value) return
       overviewPartial.value = dashboardRes.data.partial === true
+      loadedOverviewYear.value = year
       normalizeDashboardPayload(dashboardRes.data)
       return
     }
@@ -533,7 +555,10 @@ const fetchStatistics = async ({ showLoading = true, showTrendLoading = false } 
   } catch (error) {
     if (requestSequence === statisticsRequestSequence.value) {
       console.error('获取统计数据失败', error)
-      if (showLoading) overviewError.value = '统计总览加载失败，请刷新页面重试。'
+      if (showLoading) {
+        loadedOverviewYear.value = null
+        overviewError.value = '统计总览加载失败'
+      }
       if (showTrendLoading || !trendChartHasData.value) {
         trendRangeError.value = '趋势数据加载失败，请检查网络后重试。'
         renderTrendChart([], [], [])
@@ -556,7 +581,7 @@ const handleTrendRangeChange = (value) => {
   reloadTrendRange()
 }
 
-const reloadTrendRange = () => fetchStatistics({ showLoading: false, showTrendLoading: true })
+const reloadTrendRange = () => fetchStatistics({ showLoading: !overviewReady.value, showTrendLoading: true })
 
 const loadCollegeList = async () => {
   try {
@@ -603,14 +628,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="stats-container" v-loading="loading">
-    <el-alert v-if="overviewError" :title="overviewError" type="error" :closable="false" show-icon />
+    <el-alert v-if="overviewError" :title="overviewError" type="error" :closable="false" show-icon>
+      <el-button size="small" type="primary" plain @click="fetchStatistics()">重试</el-button>
+    </el-alert>
     <el-alert v-else-if="overviewPartial" title="部分图表暂不可用，请稍后刷新查看。" type="warning" :closable="false" show-icon />
-    <el-row :gutter="16" class="stat-cards">
+    <el-row v-show="overviewReady" :gutter="16" class="stat-cards">
       <el-col :span="4" v-for="(val, key) in {
         totalCompetitions: ['赛事总数', 'comp', Histogram],
-        totalRegistrations: ['报名总数', 'reg', User],
+        totalRegistrations: ['普通报名记录', 'reg', User],
         pendingAudits: ['待审核项', 'audit', Timer],
-        totalAwards: ['已通过团队奖项', 'award', Trophy],
+        totalAwards: ['已通过获奖项目', 'award', Trophy],
         registrationPassRate: ['报名通过率', 'rate', CircleCheckFilled],
         summaryArchiveRate: ['总结归档率', 'archive', DataLine]
       }" :key="key">
@@ -619,7 +646,11 @@ onBeforeUnmount(() => {
             <el-icon class="icon" :class="val[1]"><component :is="val[2]" /></el-icon>
             <div class="text">
               <div class="label">{{ val[0] }}</div>
-              <div class="value" :class="{ danger: key === 'pendingAudits' && stats[key] > 0 }">
+              <small v-if="key === 'summaryArchiveRate' && noEndedCompetitions">暂无可归档赛事</small>
+              <small v-else-if="key === 'registrationPassRate' && stats.registrationPassRate === null">
+                {{ stats.pendingRegistrations ? '仍有普通报名待审' : '暂无数据' }}
+              </small>
+              <div v-else class="value" :class="{ danger: key === 'pendingAudits' && stats[key] > 0 }">
                 {{ key.includes('Rate') ? stats[key] + '%' : stats[key] }}
               </div>
             </div>
@@ -642,14 +673,15 @@ onBeforeUnmount(() => {
         />
         <span>按实际获奖时间筛选获奖总数、明细、排名和导出。月度趋势按近 {{ trendMonthsRange }} 个月展示。</span>
       </div>
-      <div class="award-totals">
+      <div v-if="overviewReady" class="award-totals">
         <span>已通过获奖学生人次 <strong>{{ stats.totalAwardStudents }}</strong></span>
+        <span>去重获奖学生 <strong>{{ stats.uniqueAwardStudents }}</strong> 人</span>
         <span v-for="row in categoryRows" :key="row.name">
           {{ row.name }} <strong>{{ row.teams }}</strong> 项 · <strong>{{ row.students }}</strong> 人次
         </span>
       </div>
     </section>
-    <el-row :gutter="16" class="chart-row">
+    <el-row v-show="overviewReady" :gutter="16" class="chart-row">
       <el-col :xs="24" :sm="12" :md="8">
         <el-card header="竞赛级别分布" shadow="never">
           <div
@@ -666,6 +698,7 @@ onBeforeUnmount(() => {
       </el-col>
       <el-col :xs="24" :sm="12" :md="8">
         <el-card header="学院报名记录 Top 8" shadow="never">
+          <p class="process-note">普通报名记录，按队长学院统计。</p>
           <div
             v-if="collegeChartHasData"
             ref="barChartRef"
@@ -681,6 +714,7 @@ onBeforeUnmount(() => {
       <el-col :xs="24" :sm="12" :md="8">
         <el-card header="流程节点统计" shadow="never" class="process-card">
           <p class="process-note">按记录类型分别统计，不代表同一批赛事的转化率。</p>
+          <p class="process-note">获奖补录关联报名记录 {{ stats.totalSupplementRegistrations }} 条</p>
           <div class="process-stages" role="list" aria-label="流程节点统计">
             <div v-for="(stage, index) in processStageStats" :key="stage.name" class="process-stage" role="listitem">
               <span class="process-index" aria-hidden="true">{{ index + 1 }}</span>
@@ -724,7 +758,7 @@ onBeforeUnmount(() => {
               ref="trendChartRef"
               class="chart-box trend"
               role="img"
-              :aria-label="`近 ${trendMonthsRange} 个月报名记录和已通过团队奖项数量趋势。`"
+              :aria-label="`近 ${trendMonthsRange} 个月普通报名记录和已通过获奖项目数量趋势。`"
             ></div>
             <div v-else class="chart-box trend chart-empty">
               <el-empty :description="`近 ${trendMonthsRange} 个月暂无趋势数据`" :image-size="80" />
@@ -733,7 +767,7 @@ onBeforeUnmount(() => {
         </el-card>
       </el-col>
       <el-col :xs="24" :sm="24" :md="8">
-        <el-card header="关键待办" shadow="never" class="todo-card">
+        <el-card v-show="overviewReady" header="关键待办" shadow="never" class="todo-card">
           <div class="todo-list" v-if="hasTodoItems">
             <div class="todo-item" v-for="item in todoList" :key="item.title">
               <div class="left">
@@ -785,14 +819,14 @@ onBeforeUnmount(() => {
               <el-option
                 v-for="item in collegeFilterOptions"
                 :key="item"
-                :label="item"
+                :label="collegeFilterLabel(item)"
                 :value="item"
               >
-                <span class="college-option-label" :title="item">{{ item }}</span>
+                <span class="college-option-label" :title="collegeFilterLabel(item)">{{ collegeFilterLabel(item) }}</span>
               </el-option>
             </el-select>
             <span>获奖年份 {{ reportYear || '全部' }}</span>
-            <el-button type="primary" :icon="Download" :loading="exportingReport" @click="exportReport">
+            <el-button type="primary" :icon="Download" :loading="exportingReport" :disabled="!detailReady" @click="exportReport">
               导出上报Excel（附件1+附件2+汇总表）
             </el-button>
           </div>
@@ -826,16 +860,18 @@ onBeforeUnmount(() => {
             class="chart-box comp-bar chart-empty"
             :style="{ height: `${compBarChartHeight}px` }"
           >
-            <el-empty v-if="!rankingLoading" :description="rankingError || '当前筛选下暂无获奖赛事，全部赛事仍可在下方明细中查看。'" :image-size="72" />
+            <el-empty v-if="!rankingLoading" :description="rankingError || '当前筛选下暂无获奖赛事，全部赛事仍可在下方明细中查看。'" :image-size="72">
+              <el-button v-if="rankingError" size="small" @click="fetchCompetitionRanking">重试</el-button>
+            </el-empty>
           </div>
 
           <div class="detail-table-heading">
             <h3>赛事明细</h3>
-            <span>共 {{ detailTotal }} 项</span>
+            <span v-if="detailReady">共 {{ detailTotal }} 项</span>
           </div>
           <el-table
             v-loading="detailLoading"
-            :data="competitionStats"
+            :data="detailReady ? competitionStats : []"
             :default-sort="{ prop: 'award_count', order: 'descending' }"
             @sort-change="handleCompetitionSortChange"
             border
@@ -850,12 +886,13 @@ onBeforeUnmount(() => {
             </el-table-column>
             <el-table-column label="所属单位" min-width="160" align="center" show-overflow-tooltip>
               <template #default="scope">
-                {{ getCompetitionCollege(scope.row) }}
+                {{ collegeFilterLabel(getCompetitionCollege(scope.row)) }}
               </template>
             </el-table-column>
-            <el-table-column prop="reg_count" label="报名数" width="120" align="center" sortable="custom" />
+            <el-table-column prop="reg_count" label="普通报名数" width="120" align="center" sortable="custom" />
             <el-table-column prop="award_count" label="获奖学生人次" width="140" align="center" sortable="custom" />
-            <el-table-column prop="award_team_count" label="团队奖项数" width="120" align="center" sortable="custom" />
+            <el-table-column prop="award_student_count" label="去重获奖人数" width="140" align="center" sortable="custom" />
+            <el-table-column prop="award_team_count" label="获奖项目数" width="120" align="center" sortable="custom" />
             <el-table-column label="总结归档" width="120" align="center">
               <template #default="scope">
                 <el-tag :type="scope.row.summary_status === 1 ? 'success' : 'info'">
@@ -865,15 +902,17 @@ onBeforeUnmount(() => {
             </el-table-column>
             <el-table-column label="操作" width="170" align="center">
               <template #default="scope">
-                <el-button link type="primary" @click="goPage(`/award/detail/${scope.row.id}`)">获奖明细</el-button>
-                <el-button link type="primary" @click="goPage(`/summary/summary/view/${scope.row.id}`)">总结</el-button>
+                <el-button link type="primary" @click="goPage({ name: 'AwardDetail', params: { id: scope.row.id }, query: { award_year: loadedDetailParams.year } })">获奖明细</el-button>
+                <el-button link type="primary" @click="goPage(`/summary/summary/view/${scope.row.id}`)">整届总结</el-button>
               </template>
             </el-table-column>
             <template #empty>
-              <el-empty v-if="!detailLoading" :description="detailError || '暂无数据'" />
+              <el-empty v-if="!detailLoading" :description="detailError || '暂无数据'">
+                <el-button v-if="detailError" size="small" @click="fetchCompetitionStats">重试</el-button>
+              </el-empty>
             </template>
           </el-table>
-          <div v-if="detailTotal" class="detail-pagination">
+          <div v-if="detailReady && detailTotal" class="detail-pagination">
             <el-pagination
               v-model:current-page="detailCurrentPage"
               v-model:page-size="detailPageSize"

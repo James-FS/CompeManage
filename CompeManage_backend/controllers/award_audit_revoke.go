@@ -109,15 +109,9 @@ func RevokeAwardAudit(c *gin.Context) {
 		return
 	}
 
-	// 关联报名同步驳回，申报人可在「我的申报」修改后重新提交。
-	if award.RegID != 0 {
-		if err := tx.Model(&models.Register{}).Where("id = ?", award.RegID).Updates(map[string]interface{}{
-			"status":        5,
-			"reject_reason": req.Reason,
-		}).Error; err != nil {
-			utils.InternalServerError(c, "更新报名状态失败", err)
-			return
-		}
+	if err := updateSingleAwardSupplement(tx, award.RegID, award.ID, 5, req.Reason); err != nil {
+		utils.InternalServerError(c, "更新补录关联状态失败", err)
+		return
 	}
 
 	after, _ := json.Marshal(gin.H{"status": "rejected", "reject_reason": req.Reason})

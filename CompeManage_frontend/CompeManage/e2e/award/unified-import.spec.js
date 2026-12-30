@@ -93,6 +93,38 @@ for (const combine of [true, false]) {
   })
 }
 
+test('多人交叉时展示双方成员，取消不提交，确认后重新预览', async ({ page }) => {
+  await mockAwardSession(page)
+  const requests = []
+  await page.route('**/api/award/import/unified/preview', async route => {
+    const input = route.request().postDataJSON().rows
+    requests.push(input)
+    const pending = !input.every(r => r.separate_group === 'rosters')
+    const rows = input.map((r, i) => ({
+      ...r, match_status: 'matched', comp_id: 2,
+      team_members: (i ? ['乙', '丙'] : ['甲', '乙', '丙']).map(id => ({ student_id: id, name: '成员' + id })),
+      error: pending ? '成员重合' : '', overlap_group: pending ? 'rosters' : undefined,
+    }))
+    await route.fulfill({ json: { code: 200, data: { rows, import_year: year } } })
+  })
+  await page.goto('/#/award/import-all')
+  await page.locator('input[type=file]').setInputFiles(spreadsheet([['程序设计竞赛'], ['程序设计竞赛']]))
+  await page.getByRole('button', { name: '查看全部明细' }).click()
+  const check = page.locator('.preview-table').getByRole('button', { name: '核对重合团队' })
+  await check.first().click()
+  const dialog = page.locator('.award-split-confirm')
+  await expect(dialog).toContainText('成员甲（甲）、成员乙（乙）、成员丙（丙）')
+  await expect(dialog).toContainText('成员乙（乙）、成员丙（丙）')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(dialog).toBeHidden()
+  expect(requests).toHaveLength(1)
+  await check.last().click()
+  await dialog.getByRole('button', { name: '已核实为不同获奖' }).click()
+  await expect.poll(() => requests.length).toBe(2)
+  expect(requests[1].map(r => r.separate_group)).toEqual(['rosters', 'rosters'])
+  await expect(check).toHaveCount(0)
+})
+
 test('获奖填报列表进入统一导入，不再需要指定赛事', async ({ page }) => {
   await mockAwardSession(page, 'college_admin')
   await page.goto('/#/award/list')
@@ -199,7 +231,7 @@ test('同名赛事明细新增行继承已经选定的赛事', async ({ page }) 
   await summary.getByRole('button', { name: '查看明细', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: /导入数据预览/ })
   await dialog.getByRole('button', { name: '新增一条', exact: true }).click()
-  await dialog.locator('.preview-table .el-table__body tbody tr').last().locator('td').nth(6).locator('input').fill('新增项目')
+  await dialog.locator('.preview-table .el-table__body tbody tr').last().getByRole('textbox', { name: '参赛项目名称' }).fill('新增项目')
   await dialog.getByRole('button', { name: '完成编辑', exact: true }).click()
   await page.getByRole('button', { name: '导入可新增的 2 行', exact: true }).click()
   await expect.poll(() => submissions[0]?.map(row => row.comp_id)).toEqual([4, 4])

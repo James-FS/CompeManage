@@ -112,10 +112,11 @@ export const api = {
   // ==================== 获奖相关 ====================
   getAwardCompList: (params) => get('/api/award/list', params),
   getCompAwards: (comp_id, params) => get(`/api/award/comp-awards?comp_id=${comp_id}`, params),
-  awardAttachmentsDownloadUrl: ({ awardId, compId } = {}) => {
+  awardAttachmentsDownloadUrl: ({ awardId, compId, awardYear } = {}) => {
     const params = new URLSearchParams()
     if (awardId) params.set('award_id', String(awardId))
     if (compId) params.set('comp_id', String(compId))
+    if (awardYear !== undefined) params.set('award_year', awardYear)
     return `/api/award/attachments/download?${params.toString()}`
   },
   deleteAward: (id) => del(`/api/award/${id}`),

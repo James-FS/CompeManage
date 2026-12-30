@@ -1,29 +1,33 @@
 <script setup>
-import { ref, reactive, onMounted, computed } from 'vue';
+import { ref, reactive, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { User, Trophy, Money, Document, ArrowLeft } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import RequestIssue from '@/components/RequestIssue.vue';
+import { listFeedback } from '@/utils/requestFeedback';
 import api from '@/api';
 import { normalizeFileAttachments } from '@/utils/fileAttachments';
 
 const route = useRoute();
 const router = useRouter();
-const loading = ref(false);
+const loading = ref(true);
+const loadIssue = ref(null);
 
 const compId = route.params.id;
-const compName = route.query.name || '2025年大学生程序设计竞赛';
 
 // 核心统计指标
 const stats = reactive({
     participantCount: 0, // 参赛人数
     awardTotal: 0,       // 获奖总数
+    awardAppearances: 0,
+    awardStudentCount: 0,
+    notAwardedCount: null,
     expenseTotal: 0,     // 经费总额
     fileCount: 0         // 附件数量
 });
 
 // 详细数据
 const detailData = reactive({
-    comp_name: '2025年大学生程序设计竞赛',
+    comp_name: '',
     organizer: '',
     undertaker: '',
     college_info: { name: '' },
@@ -38,11 +42,11 @@ const detailData = reactive({
 // 数据加载
 const loadData = async () => {
     loading.value = true;
+    loadIssue.value = null;
     try {
-        const res = await api.getSummaryDetail(compId);
-        const data = res?.data || {};
+        const { data } = await api.getSummaryDetail(compId, { handleErrorLocally: true });
 
-        detailData.comp_name = data.comp_name || compName || '';
+        detailData.comp_name = data.comp_name;
         detailData.organizer = data.organizer || '';
         detailData.undertaker = data.undertaker || '';
         detailData.college_info.name = data.college_info?.name || '';
@@ -53,14 +57,15 @@ const loadData = async () => {
         detailData.expense_list = data.expenses || [];
         detailData.files = normalizeFileAttachments(data.attachments || []);
 
-        stats.participantCount = data.participant_count || 0;
-// 优化后的赋值（可选）
-        stats.awardTotal = data.award_total || 0;
+        stats.participantCount = data.participant_count;
+        stats.awardTotal = data.award_total;
+        stats.awardAppearances = data.award_appearances;
+        stats.awardStudentCount = data.award_student_count;
+        stats.notAwardedCount = data.not_awarded_count;
         stats.expenseTotal = data.expense_total || 0;
         stats.fileCount = detailData.files.length;
     } catch (error) {
-        console.error(error);
-        ElMessage.error('加载总结详情失败');
+        loadIssue.value = listFeedback(error, '赛事总结');
     } finally {
         loading.value = false;
     }
@@ -77,6 +82,8 @@ onMounted(() => {
 
 <template>
     <div class="summary-detail-container" v-loading="loading">
+        <RequestIssue :issue="loadIssue" retry @retry="loadData" />
+        <template v-if="!loading && !loadIssue">
         <!-- 赛事基本信息卡片 -->
         <el-card class="info-card" shadow="never">
             <el-descriptions :column="4" border>
@@ -97,7 +104,7 @@ onMounted(() => {
                             <el-icon><User /></el-icon>
                         </div>
                         <div class="stat-info">
-                            <div class="label">参赛人数</div>
+                            <div class="label">普通报名已通过</div>
                             <div class="value">{{ stats.participantCount }} <span class="unit">人</span></div>
                         </div>
                     </div>
@@ -110,7 +117,7 @@ onMounted(() => {
                             <el-icon><Trophy /></el-icon>
                         </div>
                         <div class="stat-info">
-                            <div class="label">获奖总数</div>
+                            <div class="label">整届获奖总数</div>
                             <div class="value">{{ stats.awardTotal }} <span class="unit">项</span></div>
                         </div>
                     </div>
@@ -172,9 +179,11 @@ onMounted(() => {
             <el-col :span="8">
                 <el-card class="detail-card mb-20" shadow="never">
                     <template #header><span>获奖情况分布</span></template>
+                    <p>获奖 {{ stats.awardAppearances }} 人次 · {{ stats.awardStudentCount }} 人</p>
+                    <p>未获奖人数：{{ stats.notAwardedCount == null ? '报名名单数据不足' : `${stats.notAwardedCount} 人` }}</p>
                     <el-table :data="detailData.award_list" stripe style="width: 100%" size="small">
                         <el-table-column prop="level" label="奖项等级" />
-                        <el-table-column prop="count" label="人数" align="right" />
+                        <el-table-column prop="count" label="获奖项目数" align="right" />
                         <template #empty>
                             <el-empty description="暂无获奖数据" :image-size="60" />
                         </template>
@@ -193,6 +202,7 @@ onMounted(() => {
                 </el-card>
             </el-col>
         </el-row>
+        </template>
     </div>
 </template>
 

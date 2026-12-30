@@ -199,6 +199,75 @@ func TestUnassignedCompetitionAwardAuditMySQL(t *testing.T) {
 	require.NoError(t, db.Model(&individual).UpdateColumn("status", "approved").Error)
 	checkExport(2, 0, nil, nil)
 	checkExport(1, 0, []string{team.ProjectName}, teamStudents)
+	t.Run("校级上报学院按无负责人的项目队长归属，保留学生本院", func(t *testing.T) {
+		scope := &UserAccessScope{RoleCode: "school_admin", UserID: auditor.ID}
+		filter := awardExportFilter{year: "2026", compID: comp.ID}
+		summary, err := buildAwardSummaryRows(t.Context(), scope, filter)
+		require.NoError(t, err)
+		require.Len(t, summary, 1)
+		require.Equal(t, colleges[2].Name, summary[0][1])
+		projects, err := buildAwardProjectRows(t.Context(), scope, filter)
+		require.NoError(t, err)
+		require.Len(t, projects[2026], 2)
+		for _, row := range projects[2026] {
+			if row[3] == team.ProjectName {
+				require.Equal(t, captain.College, row[1])
+			} else {
+				require.Equal(t, applicant.College, row[1])
+			}
+		}
+		students, err := buildAwardStudentRows(t.Context(), scope, filter)
+		require.NoError(t, err)
+		require.Len(t, students[2026], 3)
+		for _, row := range students[2026] {
+			if row[7] != team.ProjectName {
+				continue
+			}
+			require.Equal(t, captain.College, row[1])
+			if row[3] == applicant.Realname {
+				require.Equal(t, applicant.College, row[4])
+			}
+		}
+		require.NoError(t, db.Model(&captain).Update("identity_type", "postgraduate").Error)
+		t.Cleanup(func() { require.NoError(t, db.Model(&captain).Update("identity_type", "student").Error) })
+		students, err = buildAwardStudentRows(t.Context(), scope, filter)
+		require.NoError(t, err)
+		require.Len(t, students[2026], 2)
+		for _, row := range students[2026] {
+			if row[7] == team.ProjectName {
+				require.Equal(t, captain.College, row[1])
+			}
+		}
+		// 只有研究生队长已确认归属，仍应覆盖项目及全部本科生成员。
+		setCollege := func(student, college uint) {
+			t.Helper()
+			require.NoError(t, db.Model(&models.AwardMember{}).Where("award_id=? AND student_id=?", team.ID, student).Update("submitted_college_id", college).Error)
+		}
+		t.Cleanup(func() {
+			require.NoError(t, db.Model(&models.AwardMember{}).Where("award_id=?", team.ID).Update("submitted_college_id", nil).Error)
+		})
+		setCollege(captain.ID, colleges[2].ID)
+		projects, err = buildAwardProjectRows(t.Context(), scope, filter)
+		require.NoError(t, err)
+		students, err = buildAwardStudentRows(t.Context(), scope, filter)
+		require.NoError(t, err)
+		for _, row := range projects[2026] {
+			if row[3] == team.ProjectName {
+				require.Equal(t, colleges[2].Name, row[1])
+			}
+		}
+		for _, row := range students[2026] {
+			if row[7] == team.ProjectName {
+				require.Equal(t, colleges[2].Name, row[1])
+				require.Equal(t, applicant.College, row[4])
+			}
+		}
+		setCollege(applicant.ID, colleges[0].ID)
+		_, err = buildAwardProjectRows(t.Context(), scope, filter)
+		require.ErrorIs(t, err, awardCollegeConflict(team.ID))
+		_, err = buildAwardStudentRows(t.Context(), scope, filter)
+		require.ErrorIs(t, err, awardCollegeConflict(team.ID))
+	})
 	require.NoError(t, db.Model(&comp).UpdateColumn("college_id", nil).Error)
 	checkExport(1, comp.ID, []string{team.ProjectName}, teamStudents)
 	checkExport(0, comp.ID, []string{individual.ProjectName}, []string{applicant.Realname})

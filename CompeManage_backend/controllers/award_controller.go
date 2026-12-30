@@ -93,7 +93,7 @@ type CompSearchResp struct {
 
 func mapAwardStatusToInt(status string) int {
 	switch status {
-	case "approved":
+	case "approved", "1":
 		return 1
 	case "rejected":
 		return 2
@@ -274,7 +274,10 @@ func GetCompAwards(c *gin.Context) {
 	}
 	db := database.DB.WithContext(c.Request.Context())
 	var awards []models.Award
-	awardQuery := db.Model(&models.Award{}).Where("awards.comp_id = ? AND awards.status IN ?", id, []string{"approved", "1"})
+	awardQuery, ok := competitionAwardRows(c, db, uint(id))
+	if !ok {
+		return
+	}
 	tracks := []string{}
 	if comp.AwardTracksEnabled {
 		if err := awardQuery.Session(&gorm.Session{}).Where("awards.track <> ''").Distinct("awards.track").Order("awards.track").Pluck("awards.track", &tracks).Error; err != nil {
@@ -291,7 +294,7 @@ func GetCompAwards(c *gin.Context) {
 		}
 		return query.Count(total).Error
 	}
-	var teamTotal, studentTotal int64
+	var teamTotal, studentTotal, uniqueStudentTotal int64
 	paged := c.Query("page") != ""
 	if paged {
 		page, size := awardListPagination(c.Query("page"), c.DefaultQuery("page_size", "10"))
@@ -302,10 +305,13 @@ func GetCompAwards(c *gin.Context) {
 		if teamTotal > 0 {
 			members := awardQuery.Session(&gorm.Session{}).
 				Joins("JOIN award_members ON award_members.award_id = awards.id AND award_members.delete_time IS NULL")
-			if err := countAwards(members, &studentTotal); err != nil {
+			var counts struct{ Appearances, Students int64 }
+			if err := members.Select(`/*+ SET_VAR(group_concat_max_len=1048576) */ COUNT(*) AS appearances,
+				COUNT(DISTINCT award_members.student_id) AS students`).Scan(&counts).Error; err != nil {
 				utils.InternalServerError(c, "查询获奖成员总数失败", err)
 				return
 			}
+			studentTotal, uniqueStudentTotal = counts.Appearances, counts.Students
 		}
 		if int64(page-1) > teamTotal/int64(size) {
 			awardQuery = awardQuery.Where("1 = 0")
@@ -349,18 +355,25 @@ func GetCompAwards(c *gin.Context) {
 	canEdit := canEditScopedAward(scope)
 	list := []gin.H{}
 	studentCount := 0
+	students := map[uint]struct{}{}
 	for _, a := range awards {
 		members := []gin.H{}
 		for _, m := range a.Members {
+			if !paged {
+				students[m.StudentID] = struct{}{}
+			}
 			submittedCollegeName := ""
 			if m.SubmittedCollegeID != nil {
 				submittedCollegeName = collegeNames[*m.SubmittedCollegeID]
 			}
-			members = append(members, gin.H{"id": m.ID, "name": m.Name, "student_id": m.StudentNumber, "college": m.College, "major": m.Major, "remark": m.Remark, "submitted_college_id": m.SubmittedCollegeID, "submitted_college_name": submittedCollegeName, "submitted_by": m.SubmittedBy, "can_edit": canEdit})
+			members = append(members, gin.H{"id": m.ID, "name": m.Name, "student_id": m.StudentNumber, "college": m.College, "major": m.Major, "remark": m.Remark, "submitted_college_id": m.SubmittedCollegeID, "submitted_college_name": submittedCollegeName, "submitted_by": m.SubmittedBy, "can_edit": canEdit, "update_time": m.UpdatedAt})
 		}
-		month := ""
+		month, date := "", ""
 		if a.AwardTime != nil {
 			month = a.AwardTime.Format("2006-01")
+			if a.Source != "import" || a.AwardTime.Day() != 1 {
+				date = a.AwardTime.Format(time.DateOnly)
+			}
 		}
 		project := a.ProjectName
 		if project == "" && a.Source != "supplement" {
@@ -371,15 +384,23 @@ func GetCompAwards(c *gin.Context) {
 			advisors = append(advisors, gin.H{"username": adv.Username, "name": adv.Name, "college": adv.College, "sort": adv.Sort})
 		}
 		studentCount += len(members)
-		list = append(list, gin.H{"id": a.ID, "project_name": project, "team_name": project, "track": a.Track, "award_category": a.AwardCategory, "award_name": a.AwardName, "award_level": a.AwardLevel, "award_month": month, "members": members, "advisors": advisors, "proof_urls": a.ProofAttachments(), "can_edit_team": canEdit, "can_delete": canDeleteImportedAward(scope, a), "status": a.Status, "advisor_info": a.AdvisorInfo, "remark": a.Remark, "participation_type": a.ParticipationType})
+		list = append(list, gin.H{
+			"id": a.ID, "project_name": project, "team_name": project, "track": a.Track,
+			"award_category": awardCategoryPrefix(a.AwardCategory, a.AwardLevel), "award_name": awardExportGrade(a.AwardName, a.AwardLevel),
+			"award_level": a.AwardLevel, "award_month": month, "award_date": date, "update_time": a.UpdatedAt,
+			"members": members, "advisors": advisors, "proof_urls": a.ProofAttachments(),
+			"can_edit_team": canEdit, "can_delete": canDeleteImportedAward(scope, a), "status": a.Status,
+			"advisor_info": a.AdvisorInfo, "remark": a.Remark, "participation_type": a.ParticipationType,
+		})
 	}
 	var hierarchy []string
 	_ = json.Unmarshal([]byte(comp.Detail.AwardHierarchy), &hierarchy)
 	if !paged {
 		teamTotal = int64(len(list))
 		studentTotal = int64(studentCount)
+		uniqueStudentTotal = int64(len(students))
 	}
-	utils.Success(c, gin.H{"list": list, "award_hierarchy": hierarchy, "student_count": studentTotal, "team_count": teamTotal, "award_tracks_enabled": comp.AwardTracksEnabled, "award_tracks": tracks})
+	utils.Success(c, gin.H{"list": list, "award_hierarchy": hierarchy, "student_count": studentTotal, "unique_student_count": uniqueStudentTotal, "team_count": teamTotal, "award_tracks_enabled": comp.AwardTracksEnabled, "award_tracks": tracks})
 }
 
 func canDeleteImportedAward(scope *UserAccessScope, award models.Award) bool {
@@ -555,6 +576,7 @@ func GetStudentMyAwardList(c *gin.Context) {
 
 	orderMembersByID := func(db *gorm.DB) *gorm.DB { return db.Order("id ASC") }
 	dbQuery := database.DB.WithContext(c.Request.Context()).Model(&models.Award{}).
+		Where(activeAwardCompetition).
 		Preload("Register").
 		Preload("Register.Leader").
 		Preload("Register.Competition").
@@ -592,7 +614,7 @@ func GetStudentMyAwardList(c *gin.Context) {
 		}
 	}
 
-	dbQuery = dbQuery.Order("awards.create_time DESC")
+	dbQuery = dbQuery.Order("awards.create_time DESC, awards.id DESC")
 
 	var total int64
 	var myAwardList []models.Award
@@ -971,7 +993,7 @@ func SubmitStudentAwardSupplement(c *gin.Context) {
 			return
 		}
 		if regID != 0 && existingReg.SupplementTime != nil {
-			if err := tx.Model(&models.Register{}).Where("id = ?", regID).Update("status", models.RegistrationSupplementPending).Error; err != nil {
+			if err := updateSingleAwardSupplement(tx, regID, req.AwardID, models.RegistrationSupplementPending, ""); err != nil {
 				utils.InternalServerError(c, "更新报名状态失败", err)
 				return
 			}
@@ -1071,15 +1093,22 @@ func GetAwardAuditList(c *gin.Context) {
 		db = db.Where("awards.source = ?", source)
 	}
 	if statusStr != "" {
-		statusInt, _ := strconv.Atoi(statusStr)
+		statusInt, err := strconv.Atoi(statusStr)
+		if err != nil || statusInt < 0 || statusInt > 3 || (source == "proof" && statusInt == 3) {
+			utils.BadRequest(c, "审核状态无效")
+			return
+		}
 		if source == "proof" {
 			db = db.Where("awards.proof_status = ?", map[int]string{0: "pending", 1: "approved", 2: "rejected"}[statusInt])
+		} else if statusInt == 1 {
+			db = db.Where("awards.status IN ?", awardExportFilterStatus())
 		} else {
 			db = db.Where("awards.status = ?", mapAwardStatusFromInt(statusInt))
 		}
 	}
 	if awardLevel != "" {
-		db = db.Where("awards.award_level = ?", awardLevel)
+		category := awardCategoryPrefix("", awardLevel)
+		db = filterAwardGrade(filterAwardCategory(db, category), awardExportGrade("", awardLevel))
 	}
 	if compName != "" {
 		db = db.Where("comp_directories.comp_name LIKE ?", "%"+compName+"%")
@@ -1329,15 +1358,10 @@ func PassAwardAudit(c *gin.Context) {
 		return
 	}
 
-	if award.RegID != 0 {
-		if err := tx.Model(&models.Register{}).Where("id = ?", award.RegID).Updates(map[string]interface{}{
-			"status":        4,
-			"reject_reason": "",
-		}).Error; err != nil {
-			tx.Rollback()
-			utils.InternalServerError(c, "更新报名状态失败", err)
-			return
-		}
+	if err := updateSingleAwardSupplement(tx, award.RegID, award.ID, 4, ""); err != nil {
+		tx.Rollback()
+		utils.InternalServerError(c, "更新补录关联状态失败", err)
+		return
 	}
 
 	if err := tx.Commit().Error; err != nil {
@@ -1412,15 +1436,10 @@ func RejectAwardAudit(c *gin.Context) {
 		return
 	}
 
-	if award.RegID != 0 {
-		if err := tx.Model(&models.Register{}).Where("id = ?", award.RegID).Updates(map[string]interface{}{
-			"status":        5,
-			"reject_reason": req.Reason,
-		}).Error; err != nil {
-			tx.Rollback()
-			utils.InternalServerError(c, "更新报名状态失败", err)
-			return
-		}
+	if err := updateSingleAwardSupplement(tx, award.RegID, award.ID, 5, req.Reason); err != nil {
+		tx.Rollback()
+		utils.InternalServerError(c, "更新补录关联状态失败", err)
+		return
 	}
 
 	if err := tx.Commit().Error; err != nil {
@@ -1492,15 +1511,10 @@ func BatchPassAwardAudit(c *gin.Context) {
 		return
 	}
 	for _, a := range awards {
-		if a.RegID != 0 {
-			if err := tx.Model(&models.Register{}).Where("id = ?", a.RegID).Updates(map[string]interface{}{
-				"status":        4,
-				"reject_reason": "",
-			}).Error; err != nil {
-				tx.Rollback()
-				utils.InternalServerError(c, "更新报名状态失败", err)
-				return
-			}
+		if err := updateSingleAwardSupplement(tx, a.RegID, a.ID, 4, ""); err != nil {
+			tx.Rollback()
+			utils.InternalServerError(c, "更新补录关联状态失败", err)
+			return
 		}
 	}
 
@@ -1570,15 +1584,10 @@ func BatchRejectAwardAudit(c *gin.Context) {
 		return
 	}
 	for _, a := range awards {
-		if a.RegID != 0 {
-			if err := tx.Model(&models.Register{}).Where("id = ?", a.RegID).Updates(map[string]interface{}{
-				"status":        5,
-				"reject_reason": req.Reason,
-			}).Error; err != nil {
-				tx.Rollback()
-				utils.InternalServerError(c, "更新报名状态失败", err)
-				return
-			}
+		if err := updateSingleAwardSupplement(tx, a.RegID, a.ID, 5, req.Reason); err != nil {
+			tx.Rollback()
+			utils.InternalServerError(c, "更新补录关联状态失败", err)
+			return
 		}
 	}
 

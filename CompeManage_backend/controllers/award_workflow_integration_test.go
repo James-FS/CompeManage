@@ -181,16 +181,20 @@ func TestAwardWorkflowMySQL(t *testing.T) {
 		require.NoError(t, db.Model(&models.AwardMember{}).Where("student_id = ?", teacherA.ID).Count(&count).Error)
 		require.Zero(t, count)
 	})
-	t.Run("conflicting rows are skipped", func(t *testing.T) {
+	t.Run("different grades are kept and invalid rows skipped", func(t *testing.T) {
 		fresh := rowA
-		fresh.ProjectName = "应回滚的新项目"
+		fresh.ProjectName = "学号无效的新项目"
+		fresh.StudentNumber = "not_found"
 		conflict := rowB
 		conflict.AwardName = "二等奖"
 		w := importRows([]AwardImportRow{fresh, conflict})
 		require.Equal(t, 200, w.Code, w.Body.String())
-		require.Contains(t, w.Body.String(), `"fail_count":2`)
+		require.Contains(t, w.Body.String(), `"fail_count":1`)
+		require.Contains(t, w.Body.String(), `"success_count":1`)
 		var n int64
 		require.NoError(t, db.Model(&models.Award{}).Count(&n).Error)
+		require.EqualValues(t, 2, n)
+		require.NoError(t, db.Model(&models.Award{}).Where("comp_id=? AND project_name=? AND award_name=?", school.ID, conflict.ProjectName, "二等奖").Count(&n).Error)
 		require.EqualValues(t, 1, n)
 	})
 	t.Run("college competition visibility", func(t *testing.T) {
@@ -203,8 +207,8 @@ func TestAwardWorkflowMySQL(t *testing.T) {
 		require.Equal(t, 200, w.Code, w.Body.String())
 		require.Contains(t, w.Body.String(), own.CompName)
 		require.NotContains(t, w.Body.String(), other.CompName)
-		require.Contains(t, w.Body.String(), unassignedProvince.CompName)
-		require.Contains(t, w.Body.String(), unassignedNational.CompName)
+		require.NotContains(t, w.Body.String(), unassignedProvince.CompName)
+		require.NotContains(t, w.Body.String(), unassignedNational.CompName)
 		secondCollege := invoke("GET", "/api/award/list", "college_admin", &cb.ID, studentB.ID, nil, GetAwardCompList)
 		require.Equal(t, 200, secondCollege.Code, secondCollege.Body.String())
 		require.NotContains(t, secondCollege.Body.String(), unassignedProvince.CompName)
@@ -215,6 +219,12 @@ func TestAwardWorkflowMySQL(t *testing.T) {
 		require.Contains(t, managerList.Body.String(), other.CompName)
 		require.NotContains(t, managerList.Body.String(), unassignedProvince.CompName)
 		template := invoke("GET", fmt.Sprintf("/api/award/export-template?comp_id=%d", unassignedProvince.ID), "college_admin", &ca.ID, studentA.ID, nil, ExportAwardTemplate)
+		require.Equal(t, 403, template.Code, template.Body.String())
+		// 仅设置项目来源不允许导入，指派赛事所属单位后才可操作。
+		denied := invoke("POST", fmt.Sprintf("/api/award/import?comp_id=%d", unassignedProvince.ID), "college_admin", &ca.ID, studentA.ID, map[string]interface{}{"rows": []AwardImportRow{rowA}}, ImportAward)
+		require.Equal(t, 403, denied.Code)
+		require.NoError(t, db.Model(&unassignedProvince).Update("college_id", ca.ID).Error)
+		template = invoke("GET", fmt.Sprintf("/api/award/export-template?comp_id=%d", unassignedProvince.ID), "college_admin", &ca.ID, studentA.ID, nil, ExportAwardTemplate)
 		require.Equal(t, 200, template.Code, template.Body.String())
 		imported := invoke("POST", fmt.Sprintf("/api/award/import?comp_id=%d", unassignedProvince.ID), "college_admin", &ca.ID, studentA.ID, map[string]interface{}{"rows": []AwardImportRow{rowA}}, ImportAward)
 		require.Equal(t, 200, imported.Code, imported.Body.String())

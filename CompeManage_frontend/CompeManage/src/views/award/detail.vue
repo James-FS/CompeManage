@@ -5,6 +5,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Upload, Edit, Delete } from '@element-plus/icons-vue'
 import { saveAs } from 'file-saver'
 import api from '@/api'
+import { awardLevelOptions, awardParticipationOptions } from '@/config/awardOptions'
+import { submitAfterReview } from './passAward'
+import { readRequestFailure } from '@/utils/requestFeedback'
 import { put } from '@/utils/request'
 import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 import { downloadFile } from '@/utils/fileDownload'
@@ -15,6 +18,8 @@ const advisorNames = value => {
 }
 const route = useRoute()
 const compID = computed(() => String(route.params.id || ''))
+const awardYear = computed(() => route.query.award_year)
+const fromStatistics = computed(() => awardYear.value !== undefined)
 const defaultAwardYear = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Hong_Kong', year: 'numeric' }).format(new Date())
 const selectedYear = computed(() => {
   if (route.query.year === undefined) return defaultAwardYear
@@ -28,6 +33,7 @@ const competitionName = ref('')
 const teams = ref([])
 const teamCount = ref(0)
 const studentCount = ref(0)
+const uniqueStudentCount = ref(0)
 const keyword = ref('')
 const searchKeyword = ref('')
 const categoryFilter = ref('')
@@ -54,6 +60,7 @@ let competitionSearchTimer = null
 let competitionSearchRequest = 0
 let awardDataRequest = 0
 const awardFilters = () => ({
+  award_year: awardYear.value,
   keyword: searchKeyword.value,
   category: categoryFilter.value,
   level: levelFilter.value,
@@ -69,7 +76,7 @@ watch(keyword, (value, _, onCleanup) => {
   const timer = setTimeout(() => { searchKeyword.value = value.trim() }, 250)
   onCleanup(() => clearTimeout(timer))
 })
-watch([searchKeyword, categoryFilter, levelFilter, trackFilter, pageSize], () => {
+watch([searchKeyword, categoryFilter, levelFilter, trackFilter, pageSize, awardYear], () => {
   page.value = 1
   clearAwardSelection()
 }, { flush: 'sync' })
@@ -98,7 +105,7 @@ const downloadAllAwardAttachments = async () => {
   if (!compID.value || downloadingAllAttachments.value || downloadingAwardID.value) return
   downloadingAllAttachments.value = true
   try {
-    await downloadAttachmentArchive({ compId: compID.value })
+    await downloadAttachmentArchive({ compId: compID.value, awardYear: awardYear.value })
   } catch (e) {
     ElMessage.error(errorMessage(e))
   } finally {
@@ -119,7 +126,7 @@ const loadCompetitionOptions = async keyword => {
   const requestID = ++competitionSearchRequest
   try {
     const params = { page: 1, size: 20, keyword: String(keyword || '').trim() }
-    if (selectedYear.value) params.year = selectedYear.value
+    if (!fromStatistics.value && selectedYear.value) params.year = selectedYear.value
     const res = await api.getAwardCompList(params)
     if (requestID !== competitionSearchRequest) return
     const list = (res.data?.list || []).map(item => ({ ...item, id: String(item.id) }))
@@ -184,6 +191,7 @@ const fetchData = async (id = compID.value) => {
     awardTracksEnabled.value = res.data.award_tracks_enabled === true
     teamCount.value = Number(res.data.team_count ?? teams.value.length)
     studentCount.value = Number(res.data.student_count ?? 0)
+    uniqueStudentCount.value = res.data.unique_student_count
     const lastPage = Math.max(1, Math.ceil(teamCount.value / pageSize.value))
     if (!teams.value.length && page.value > lastPage) {
       page.value = lastPage
@@ -240,29 +248,42 @@ const removeAdvisor = u => {
   teamEdit.value.advisors = (teamEdit.value.advisors || []).filter(a => a.username !== u.username)
   teamAdvisorsChanged.value = true
 }
+const saveWithReview = (path, body) => submitAfterReview(
+  token => put(path, { ...body, duplicate_token: token }, { handleErrorLocally: true }), '保存',
+)
+const showEditError = error => {
+  if (error === 'cancel' || error === 'close') return
+  ElMessage.error(readRequestFailure(error).detail || errorMessage(error))
+}
 const saveTeam = async () => {
   saving.value = true
   try {
-    const { advisors, ...team } = teamEdit.value
-    if (teamAdvisorsChanged.value) team.advisors = advisors
-    await put(`/api/award/teams/${team.id}`, team)
+    const team = teamEdit.value
+    const body = {
+      project_name: team.project_name, track: team.track, award_category: team.award_category,
+      award_name: team.award_name, update_time: team.update_time,
+      ...(team.participation_type ? { participation_type: team.participation_type } : {}),
+      ...(team.award_date ? { award_date: team.award_date } : { award_month: team.award_month }),
+    }
+    if (teamAdvisorsChanged.value) body.advisors = team.advisors
+    await saveWithReview(`/api/award/teams/${team.id}`, body)
     teamEdit.value = null
     await fetchData()
     ElMessage.success('获奖信息已更新')
-  } catch (e) { ElMessage.error(errorMessage(e)) }
+  } catch (e) { showEditError(e) }
   finally { saving.value = false }
 }
 const saveMember = async () => {
   if (!memberEdit.value.student_id?.trim()) { ElMessage.warning('学号不能为空'); return }
   saving.value = true
   try {
-    const body = { student_id: memberEdit.value.student_id, remark: memberEdit.value.remark }
+    const body = { student_id: memberEdit.value.student_id, remark: memberEdit.value.remark, update_time: memberEdit.value.update_time }
     if (userStore.role === 'school_admin' && memberEdit.value.assign_college) body.submitted_college_id = memberEdit.value.assign_college
-    await put(`/api/award/members/${memberEdit.value.id}`, body)
+    await saveWithReview(`/api/award/members/${memberEdit.value.id}`, body)
     memberEdit.value = null
     await fetchData()
     ElMessage.success('成员信息已更新')
-  } catch (e) { ElMessage.error(errorMessage(e)) }
+  } catch (e) { showEditError(e) }
   finally { saving.value = false }
 }
 const deleteAward = async row => {
@@ -379,6 +400,7 @@ watch(() => route.params.id, id => {
   teams.value = []
   teamCount.value = 0
   studentCount.value = 0
+  uniqueStudentCount.value = 0
   keyword.value = ''
   searchKeyword.value = ''
   categoryFilter.value = ''
@@ -399,8 +421,8 @@ watch(() => route.params.id, id => {
   if (existingOpt?.comp_name) upsertCompetitionOption(existingOpt)
   fetchCompetitionName(nextID)
 }, { immediate: true })
-watch([compID, page, pageSize, searchKeyword, categoryFilter, levelFilter, trackFilter], () => fetchData(), { immediate: true })
-watch(() => route.query.year, () => loadCompetitionOptions(''))
+watch([compID, page, pageSize, searchKeyword, categoryFilter, levelFilter, trackFilter, awardYear], () => fetchData(), { immediate: true })
+watch([() => route.query.year, fromStatistics], () => loadCompetitionOptions(''))
 onMounted(async () => {
   loadCompetitionOptions('')
   if (userStore.role === 'school_admin') {
@@ -434,11 +456,13 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
               />
             </el-select>
             <span>获奖名单</span>
+            <el-tag v-if="fromStatistics">{{ awardYear ? awardYear + ' 年获奖' : '全部获奖年份' }} · 统计去重</el-tag>
           </div>
-          <span>{{ teamCount }} 个团队项目 · {{ studentCount }} 名获奖学生</span>
+          <span>{{ teamCount }} 项 · {{ studentCount }} 获奖人次 · {{ uniqueStudentCount }} 名获奖学生</span>
         </div>
       </template>
       <div class="toolbar">
+        <el-button v-if="fromStatistics" @click="router.push({ name: 'AwardDetail', params: { id: compID } })">查看原始名单</el-button>
         <el-input v-model="keyword" placeholder="搜索项目、姓名、学号、学院或指导老师" clearable style="width: 360px" />
         <el-select v-model="categoryFilter" placeholder="获奖类别" clearable style="width: 150px">
           <el-option label="校级" value="校级" />
@@ -472,7 +496,9 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
         <el-table-column prop="track" label="赛道名称" min-width="130" show-overflow-tooltip align="center" />
         <el-table-column prop="award_category" label="获奖类别" width="100" align="center" />
         <el-table-column prop="award_name" label="获奖等级" width="115" align="center" />
-        <el-table-column prop="award_month" label="获奖时间" width="105" align="center" />
+        <el-table-column label="获奖时间" width="122" align="center">
+          <template #default="{ row }">{{ row.award_date || row.award_month }}</template>
+        </el-table-column>
         <el-table-column label="获奖成员（可点击查看）" min-width="230" align="center"><template #default="{ row }"><el-button link type="primary" @click="memberTeam = row">{{ row.members.map(m => m.name).join('、') || '历史成员待核对' }}</el-button></template></el-table-column>
         <el-table-column label="指导老师" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ advisorNames(row.advisor_info) }}</template></el-table-column>
         <el-table-column prop="remark" label="备注" min-width="145" show-overflow-tooltip />
@@ -502,9 +528,21 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
         <el-form label-width="110px" style="margin-top: 18px">
           <el-form-item label="项目名称"><el-input v-model="teamEdit.project_name" maxlength="255" /></el-form-item>
           <el-form-item label="赛道名称"><el-input v-model="teamEdit.track" maxlength="255" /></el-form-item>
+          <el-form-item label="团体或个人赛">
+            <el-select v-model="teamEdit.participation_type" placeholder="待核">
+              <el-option v-for="option in awardParticipationOptions" :key="option.value" v-bind="option" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="获奖类别"><el-select v-model="teamEdit.award_category"><el-option v-for="c in ['校赛', '省部级', '省级', '国家级', '国际级']" :key="c" :label="c === '校赛' ? '校级' : c" :value="c" /></el-select></el-form-item>
-          <el-form-item label="获奖等级"><el-input v-model="teamEdit.award_name" maxlength="100" /></el-form-item>
-          <el-form-item label="获奖时间"><el-date-picker v-model="teamEdit.award_month" type="month" format="YYYY-MM" value-format="YYYY-MM" /></el-form-item>
+          <el-form-item label="获奖等级">
+            <el-select v-model="teamEdit.award_name">
+              <el-option v-for="level in awardLevelOptions" :key="level" :label="level" :value="level" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="获奖时间">
+            <el-date-picker v-if="teamEdit.award_date" v-model="teamEdit.award_date" type="date" value-format="YYYY-MM-DD" :clearable="false" />
+            <el-date-picker v-else v-model="teamEdit.award_month" type="month" value-format="YYYY-MM" :clearable="false" />
+          </el-form-item>
           <el-form-item label="指导老师">
             <div class="advisor-chips">
               <el-tag v-for="a in teamEdit.advisors || []" :key="a.username" closable size="small" @close="removeAdvisor(a)">{{ a.name }}（{{ a.username }}）· {{ a.college }}</el-tag>

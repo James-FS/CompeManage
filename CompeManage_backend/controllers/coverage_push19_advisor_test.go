@@ -227,7 +227,7 @@ func TestUpdateAdvisorAward_SuccessWithRegUpdate(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO `award_changes`").
 		WillReturnResult(sqlmock.NewResult(1, 1))
-	mock.ExpectExec("UPDATE `registers` SET `status`").
+	mock.ExpectExec("UPDATE `registers` SET `reject_reason`=.*supplement_time IS NOT NULL.*NOT EXISTS").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 

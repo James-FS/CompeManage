@@ -89,11 +89,13 @@ func TestGetSummaryDetail2_WithExpenses(t *testing.T) {
 			AddRow(1, 1, 1, "圆满举办",
 				`[{"usage":"打印","amount":10.5},{"usage":"交通","amount":20}]`,
 				`[{"name":"a.pdf","url":"/api/file/download/a"}]`))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `reg_members`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(8))
-	mock.ExpectQuery("SELECT award_level as level.*FROM `awards`").
+	mock.ExpectQuery("SELECT COUNT.*DISTINCT.*username.*FROM `registers`").
+		WillReturnRows(sqlmock.NewRows([]string{"participants", "missing"}).AddRow(8, 0))
+	mock.ExpectQuery("SELECT CASE .* AS level, COUNT.*FROM `awards`").
 		WillReturnRows(sqlmock.NewRows([]string{"level", "count", "level_rank"}).
 			AddRow("省级一等奖", 2, 1).AddRow("省级二等奖", 1, 2))
+	mock.ExpectQuery("SELECT COUNT.* AS appearances.* AS students.* AS in_roster.*").
+		WillReturnRows(sqlmock.NewRows([]string{"appearances", "students", "in_roster", "missing"}).AddRow(5, 3, 3, 0))
 
 	_, w, c := buildGET("/api/summary/1")
 	c.Params = []gin.Param{{Key: "id", Value: "1"}}

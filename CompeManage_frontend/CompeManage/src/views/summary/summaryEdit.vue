@@ -32,7 +32,10 @@ const form = reactive({
   time_range: '',
   
   // 核心统计数据 (系统自动同步)
-  participant_count: 0, 
+  participant_count: 0,
+  award_appearances: 0,
+  award_student_count: 0,
+  not_awarded_count: null,
   award_stats: [], 
   
   // 经费明细 (可编辑)
@@ -59,10 +62,6 @@ const totalAwards = computed(() => {
     return form.award_stats.reduce((sum, item) => sum + Number(item.count || 0), 0);
 });
 
-const unawardedCount = computed(() => {
-  return Math.max(Number(form.participant_count || 0) - Number(totalAwards.value || 0), 0);
-});
-
 // 初始化加载数据
 const loadData = async () => {
   loading.value = true;
@@ -83,6 +82,9 @@ const loadData = async () => {
     form.manager = data.manager || '';
     form.time_range = data.time_range || '';
     form.participant_count = data.participant_count || 0;
+    form.award_appearances = data.award_appearances;
+    form.award_student_count = data.award_student_count;
+    form.not_awarded_count = data.not_awarded_count;
     form.award_stats = data.award_stats || [];
     form.expenses = Array.isArray(data.expenses) && data.expenses.length > 0
       ? data.expenses
@@ -190,7 +192,7 @@ onMounted(() => {
                   <span class="text-xs">{{ row.level }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="count" label="人数" align="center">
+                <el-table-column prop="count" label="获奖项目数" align="center">
                 <template #default="{ row }">
                   <el-tag size="small" effect="plain">{{ row.count }}</el-tag>
                 </template>
@@ -201,8 +203,10 @@ onMounted(() => {
             </el-table>
           </el-card>
           <div class="stats-summary">
-            <span>未获奖人数：{{ unawardedCount }} 人</span>
-            <span>总人数：{{ form.participant_count }} 人</span>
+              <span>整届获奖总数：{{ totalAwards }} 项</span>
+              <span>获奖 {{ form.award_appearances }} 人次 · {{ form.award_student_count }} 人</span>
+              <span>普通报名已通过：{{ form.participant_count }} 人</span>
+              <span>未获奖人数：{{ form.not_awarded_count == null ? '报名名单数据不足' : `${form.not_awarded_count} 人` }}</span>
           </div>
         </el-card>
         

@@ -16,12 +16,16 @@ async function setup(page, opts = {}) {
     requests.push(url)
     let data = []
     if (p === '/api/statistics/dashboard') {
-      if (!opts.overviewFail) {
+      const year = url.searchParams.get('year')
+      if (opts.beforeOverview) await opts.beforeOverview(year)
+      if (!opts.overviewFail && !opts.failOverviewYear?.(url.searchParams.get('year'))) {
         const months = Number(url.searchParams.get('months'))
         data = {
           summary: {
-            total_competitions: 10, total_registrations: 40, pending_audits: 3, total_awards: 8,
-            total_award_students: 12, registration_pass_rate: 72.5, summary_archive_rate: 40,
+            total_competitions: 10, total_registrations: 40, pending_audits: 3, total_awards: opts.awardsByYear?.[year] ?? 8,
+            total_award_students: 12, unique_award_students: 9,
+            registration_pass_rate: 72.5, summary_archive_rate: opts.todo ? 0 : 40,
+            ended_competitions: opts.todo ? 0 : 5,
           },
           award_categories: {
             国家级: { teams: 2, students: 3 },
@@ -38,7 +42,8 @@ async function setup(page, opts = {}) {
             registrations: Array(months).fill(3), awards: Array(months).fill(2),
           },
           funnel: [{ name: '已申报', value: 12 }, { name: '已报名', value: 40 }],
-          todos: [{ title: '赛事申报待审核', value: 3, path: '/competition/audit' }],
+          todos: [opts.todo || { title: '赛事申报待审核', value: 3, path: '/competition/audit' }],
+          competition_colleges: ['外语学院', '未知学院'],
         }
       } else {
         await route.fulfill({ json: { code: 200, message: 'success' } })
@@ -48,6 +53,10 @@ async function setup(page, opts = {}) {
     if (p === '/api/statistics/dashboard/competitions') {
       const params = url.searchParams
       const ranking = params.get('ranking') === 'true'
+      if (!ranking && opts.failDetailYear?.(params.get('year'))) {
+        await route.fulfill({ status: 500, json: { code: 500, message: '赛事明细加载失败' } })
+        return
+      }
       const source = opts.many ? Array.from({ length: 12 }, (_, index) => ({
         id: index + 1, comp_name: `统计赛事 ${index + 1}`, comp_level: '校级', award_count: 12 - index,
       })) : [
@@ -65,6 +74,7 @@ async function setup(page, opts = {}) {
       data = { list: list.slice((current - 1) * size, current * size), total: list.length }
     }
     if (p === '/api/college/list') data = [{ id: 4, name: '计算机学院' }, { id: 5, name: '数学学院' }]
+    if (['/api/reg/list', '/api/award/audit/list', '/api/summary/list'].includes(p)) data = { list: [], total: 0 }
     if (p === '/api/award/export/report') {
       if (opts.exportJsonError) {
         await route.fulfill({ json: { code: 500, message: '导出服务不可用' } })
@@ -84,7 +94,7 @@ async function setup(page, opts = {}) {
     await route.fulfill({ json: { code: 200, message: 'success', data } })
   })
   await page.goto('/#/statistics/dashboard')
-  await expect(page.locator('.stat-cards')).toBeVisible()
+  if (!opts.overviewFail) await expect(page.locator('.stat-cards')).toBeVisible()
   return requests
 }
 
@@ -97,9 +107,10 @@ function statValue(page, label) {
 test('聚合口径：summary/分布/趋势/漏斗渲染与卡片数值', async ({ page }) => {
   await setup(page, { aggregate: true })
   await expect(statValue(page, '赛事总数')).toHaveText('10')
-  await expect(statValue(page, '报名总数')).toHaveText('40')
+  await expect(statValue(page, '普通报名记录')).toHaveText('40')
   await expect(statValue(page, '待审核项')).toHaveText('3')
-  await expect(statValue(page, '已通过团队奖项')).toHaveText('8')
+  await expect(statValue(page, '已通过获奖项目')).toHaveText('8')
+  await expect(page.locator('.award-totals')).toContainText('去重获奖学生 9 人')
   await expect(statValue(page, '报名通过率')).toHaveText('72.5%')
   // 分布、学院、趋势和排名四张图都完成初始化。
   await expect(page.locator('.chart-row canvas')).toHaveCount(4)
@@ -110,11 +121,90 @@ test('聚合口径：summary/分布/趋势/漏斗渲染与卡片数值', async (
 
 // ==================== 本地聚合回退口径 ====================
 
+for (const [title, path, endpoint] of [
+  ['报名待审核', '/register/audit?status=0', '/api/reg/list'],
+  ['获奖待审核', '/award/audit?source=supplement&status=0', '/api/award/audit/list'],
+  ['导入证明待审核', '/award/audit?source=proof&status=0', '/api/award/audit/list'],
+  ['总结待归档', '/summary/summary-list?summary_status=0', '/api/summary/list'],
+]) {
+  test(title + '直达待办筛选，不恢复旧搜索', async ({ page }) => {
+    await page.addInitScript(() => sessionStorage.setItem('awardAuditListState', JSON.stringify({ page: 4, keyword: '旧筛选', status: 1 })))
+    const requests = await setup(page, { todo: { title, path, value: 3 } })
+    await expect(page.getByText('暂无可归档赛事')).toBeVisible()
+    await page.locator('.todo-item').filter({ hasText: title }).getByRole('button', { name: '去处理' }).click()
+    await expect.poll(() => requests.some(r => r.pathname === endpoint)).toBeTruthy()
+    const sent = requests.find(r => r.pathname === endpoint).searchParams
+    for (const [k, v] of new URLSearchParams(path.split('?')[1])) expect(sent.get(k)).toBe(v)
+    expect(sent.get('keyword')).not.toBe('旧筛选')
+    expect(sent.get('year')).toBeFalsy()
+    expect(sent.get('page')).toBe('1')
+  })
+}
+
 test('总览失败时提示错误，保持对明细的独立读取', async ({ page }) => {
   const requests = await setup(page, { overviewFail: true })
-  await expect(page.getByText('统计总览加载失败，请刷新页面重试。')).toBeVisible()
+  await expect(page.getByText('统计总览加载失败')).toBeVisible()
   await expect(page.getByText('数学建模竞赛')).toBeVisible()
   expect(requests.some(url => ['/api/comp/list', '/api/reg/list', '/api/award/audit/list'].includes(url.pathname))).toBe(false)
+})
+
+test('切年失败隐藏旧总览和旧明细，重试后恢复导出', async ({ page }) => {
+  let fail = true
+  const year = String(new Date().getFullYear() - 1)
+  const shouldFail = value => fail && value === year
+  const requests = await setup(page, { failOverviewYear: shouldFail, failDetailYear: shouldFail })
+  const picker = page.getByPlaceholder('全部获奖年份')
+  await picker.fill(year)
+  await picker.press('Enter')
+  await picker.blur()
+  await expect(page.getByText('统计总览加载失败')).toBeVisible()
+  await expect(page.getByText('赛事明细加载失败', { exact: true })).toBeVisible()
+  await expect(page.locator('.stat-cards')).toBeHidden()
+  await expect(page.locator('.award-totals')).toBeHidden()
+  await expect(page.getByRole('button', { name: '获奖明细' })).toHaveCount(0)
+  const exportButton = page.getByRole('button', { name: /导出上报Excel/ })
+  await expect(exportButton).toBeDisabled()
+  fail = false
+  await page.locator('.el-alert').filter({ hasText: '统计总览加载失败' }).getByRole('button', { name: '重试' }).click()
+  await page.locator('.el-table__empty-block').getByRole('button', { name: '重试' }).click()
+  await expect(page.locator('.stat-cards')).toBeVisible()
+  await expect(exportButton).toBeEnabled()
+  await page.locator('.el-select').filter({ hasText: '按所属单位筛选' }).click()
+  await expect(page.getByRole('option', { name: '外语学院' })).toBeVisible()
+  await page.getByRole('option', { name: '负责人单位未填' }).click()
+  await expect.poll(() => requests.some(url => url.searchParams.get('college') === '-')).toBeTruthy()
+})
+
+test('后返回的旧年份总览不会覆盖当前年份', async ({ page }) => {
+  const previous = String(new Date().getFullYear() - 1)
+  const selected = String(new Date().getFullYear() - 2)
+  let release
+  const holdPrevious = new Promise(resolve => { release = resolve })
+  const requests = await setup(page, {
+    beforeOverview: year => year === previous ? holdPrevious : undefined,
+    awardsByYear: { [previous]: 38, [selected]: 25 },
+  })
+  const picker = page.getByPlaceholder('全部获奖年份')
+  const chooseYear = async year => {
+    await picker.fill(year)
+    await picker.press('Enter')
+    await picker.blur()
+  }
+  try {
+    await chooseYear(previous)
+    await expect.poll(() => requests.some(url => url.pathname === '/api/statistics/dashboard' && url.searchParams.get('year') === previous)).toBeTruthy()
+    await chooseYear(selected)
+    await expect(statValue(page, '已通过获奖项目')).toHaveText('25')
+    const lateResponse = page.waitForResponse(response => {
+      const { pathname, searchParams } = new URL(response.url())
+      return pathname === '/api/statistics/dashboard' && searchParams.get('year') === previous
+    })
+    release()
+    await lateResponse
+    await expect(statValue(page, '已通过获奖项目')).toHaveText('25')
+  } finally {
+    release()
+  }
 })
 
 // ==================== 明细筛选联动 ====================
@@ -159,6 +249,32 @@ test('明细翻页独立于获奖排名', async ({ page }) => {
 })
 
 // ==================== 导出上报三分支 ====================
+
+for (const year of ['2025', '']) {
+  test(`看板进入名单和导出沿用获奖年份 ${year || '全部'}，可切回原始名单`, async ({ page }) => {
+    const requests = await setup(page)
+    const input = page.getByPlaceholder('全部获奖年份')
+    await expect(page.getByRole('button', { name: '获奖明细' }).first()).toBeVisible()
+    if (year) {
+      await input.fill(year)
+      await input.press('Enter')
+      await input.blur()
+    } else {
+      await input.hover()
+      await page.locator('.el-date-editor .clear-icon').click()
+    }
+    await expect(page.getByText('获奖年份 ' + (year || '全部'), { exact: true })).toBeVisible()
+    await expect.poll(() => requests.filter(u => u.pathname === '/api/statistics/dashboard/competitions').at(-1).searchParams.get('year') || '').toBe(year)
+    await page.getByRole('button', { name: '获奖明细' }).first().click()
+    const listCalls = () => requests.filter(u => u.pathname === '/api/award/comp-awards')
+    await expect.poll(() => listCalls().at(-1)?.searchParams.get('award_year')).toBe(year)
+    await expect(page.getByText(/统计去重/)).toBeVisible()
+    await page.getByRole('button', { name: '导出 Excel' }).click()
+    await expect.poll(() => listCalls().find(u => !u.searchParams.has('page'))?.searchParams.get('award_year')).toBe(year)
+    await page.getByRole('button', { name: '查看原始名单' }).click()
+    await expect.poll(() => listCalls().at(-1)?.searchParams.has('award_year')).toBe(false)
+  })
+}
 
 test('导出上报：成功下载与成功提示', async ({ page }) => {
   const requests = await setup(page)

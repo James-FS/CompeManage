@@ -1,11 +1,12 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { Edit, View, Search, Refresh, Download, ArrowDown } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import api from '@/api';
 
 const router = useRouter();
+const route = useRoute();
 const loading = ref(false);
 const tableData = ref([]);
 
@@ -14,7 +15,7 @@ const searchForm = reactive({
     comp_name: '',
     organizer: '',
     manager: '',
-    summary_status: '', // '' 全部, 0 未总结, 1 已归档
+    summary_status: route.query.summary_status === '0' ? '0' : '',
     end_time: '',
     year: '' // 年份字段
 });
@@ -25,12 +26,10 @@ const page_size = ref(10);
 const total = ref(0);
 
 // 年份相关
-const currentYear = ref(new Date().getFullYear().toString()); // 当前选中的年份
 const yearList = ref(['2026', '2025', '2024', '2023']); // 可选年份列表
 
 // 年份切换
 const handleYearSwitch = (year) => {
-    currentYear.value = year;
     searchForm.year = year;
     // 重置分页到第一页
     current_page.value = 1;
@@ -169,7 +168,7 @@ onMounted(() => {
                 <div class="right-info">
                     <el-dropdown trigger="click" @command="handleYearSwitch">
                         <div class="year-switch-tag">
-                            <span class="tag-text">当前：{{ currentYear }}年度赛事</span>
+                            <span class="tag-text">{{ searchForm.year ? searchForm.year + ' 年度赛事' : '全部年度赛事' }}</span>
                             <el-icon class="tag-icon">
                                 <ArrowDown />
                             </el-icon>
@@ -177,8 +176,9 @@ onMounted(() => {
 
                         <template #dropdown>
                             <el-dropdown-menu>
+                                <el-dropdown-item command="">全部年度</el-dropdown-item>
                                 <el-dropdown-item v-for="year in yearList" :key="year" :command="year"
-                                    :class="{ 'is-active': currentYear === year }">
+                                    :class="{ 'is-active': searchForm.year === year }">
                                     {{ year }}年度
                                 </el-dropdown-item>
                             </el-dropdown-menu>

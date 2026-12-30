@@ -155,7 +155,7 @@ func TestCoveragePushMySQL(t *testing.T) {
 		require.Contains(t, w.Body.String(), "Excel")
 
 		// 合法 Excel 上传预览
-		xlsx := buildPreviewExcel(students[0].Username, students[0].Realname, ca.Name)
+		xlsx := buildPreviewExcel(students[0].Username)
 		var buf2 bytes.Buffer
 		mw2 := multipart.NewWriter(&buf2)
 		fw2, err := mw2.CreateFormFile("file", "ok.xlsx")
@@ -567,15 +567,15 @@ func TestCoveragePushMySQL(t *testing.T) {
 	})
 }
 
-func buildPreviewExcel(sid, name, college string) []byte {
+func buildPreviewExcel(sid string) []byte {
 	f := excelize.NewFile()
 	defer f.Close()
-	headers := awardImportHeaders
+	headers := awardTemplateHeaders
 	for i, h := range headers {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
 		_ = f.SetCellValue("Sheet1", cell, h)
 	}
-	row := []interface{}{1, sid, name, college, "专业", "推2预览项目", "2026-06", "省级", "一等奖", ""}
+	row := []interface{}{1, sid, "推2预览项目", "", "2026-06", "省级", "一等奖", "", "", "个人"}
 	for i, v := range row {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 2)
 		_ = f.SetCellValue("Sheet1", cell, v)

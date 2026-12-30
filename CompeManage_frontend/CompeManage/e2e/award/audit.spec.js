@@ -41,7 +41,10 @@ test('快捷审核遇到重合成员时可取消，确认后携带本次核对�
       return route.fulfill({ json: { code: 200 } })
     }
     return route.fulfill({ status: 409, json: {
-      code: 409, error_type: 'award_duplicate', message: '发现已通过的相同团队', data: { token: 'checked' },
+      code: 409, error_type: 'award_duplicate', message: '发现已通过的相同团队', data: { token: 'checked', records: [
+        { id: 7, project_name: '当前', award_time: '2026-07-05', award_level: '省级一等奖', members: [{ student_id: '01', name: '甲' }, { student_id: '02', name: '乙' }] },
+        { id: 8, project_name: '已有', award_time: '2026-07-01', award_level: '省级一等奖', members: [{ student_id: '01', name: '甲' }, { student_id: '03', name: '丙' }], proof_urls: ['/api/file/demo.pdf'] },
+      ] },
     } })
   })
   await page.goto('/#/award/audit')
@@ -50,6 +53,10 @@ test('快捷审核遇到重合成员时可取消，确认后携带本次核对�
     await row.getByRole('button', { name: '通过', exact: true }).click()
     await page.getByRole('button', { name: '确定通过', exact: true }).click()
     await expect(page.getByText('发现已通过的相同团队')).toBeVisible()
+    await expect(page.getByText(/重合成员.*甲（01）/)).toBeVisible()
+    await expect(page.getByText(/仅本次.*乙（02）/)).toBeVisible()
+    await expect(page.getByText(/仅原记录.*丙（03）/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '查看证明 1' })).toBeVisible()
     await page.getByRole('button', { name: action, exact: true }).click()
     if (action === '暂不通过') {
       await expect(row.getByText('待审核', { exact: true })).toBeVisible()

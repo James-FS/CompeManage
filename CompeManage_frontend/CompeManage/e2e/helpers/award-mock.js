@@ -43,7 +43,7 @@ export async function mockAwardSession(page, role = 'school_admin') {
         json: { code: 400, message: '记录已存在：该学生在本赛事已有获奖记录；如需更正，请联系管理员修改原记录' },
       })
       return
-    } else if (path === '/api/award/comp-awards') data = { list: [team], student_count: 2, team_count: 1 }
+    } else if (path === '/api/award/comp-awards') data = { list: [team], student_count: 2, unique_student_count: 2, team_count: 1 }
     else if (path === '/api/college/list') data = [{ id: 1, name: '学院甲' }, { id: 2, name: '学院乙' }]
     else if (path === '/api/award/teams/1') Object.assign(team, req.postDataJSON())
     else if (path === '/api/award/members/1') Object.assign(team.members[0], req.postDataJSON())

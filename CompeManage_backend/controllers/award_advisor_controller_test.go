@@ -77,7 +77,7 @@ func TestAdvisorUpdateResubmitsAndLogsAtomically(t *testing.T) {
 	// Neither members nor advisors can be changed through this endpoint.
 	mock.ExpectExec("UPDATE `awards` SET `audit_time`=.*,`auditor_id`=.*,`award_category`=.*,`award_level`=.*,`award_name`=.*,`award_time`=.*,`project_key`=.*,`project_name`=.*,`proof_url`=.*,`reject_reason`=.*,`remark`=.*,`status`=.*,`update_time`=.*").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO `award_changes`").WillReturnResult(sqlmock.NewResult(1, 1))
-	mock.ExpectExec("UPDATE `registers` SET `status`=.*").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `registers` SET `reject_reason`=.*supplement_time IS NOT NULL.*NOT EXISTS").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	UpdateAdvisorAward(c)
 	require.Equal(t, 200, w.Code, w.Body.String())

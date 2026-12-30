@@ -64,7 +64,7 @@ func TestAwardParticipantLabel(t *testing.T) {
 	other := int8(9)
 	require.Equal(t, "团体", awardParticipantLabel(&team))
 	require.Equal(t, "个人", awardParticipantLabel(&individual))
-	require.Equal(t, "个人", awardParticipantLabel(&other))
+	require.Empty(t, awardParticipantLabel(&other))
 	require.Equal(t, "", awardParticipantLabel(nil))
 }
 

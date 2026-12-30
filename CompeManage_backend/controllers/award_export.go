@@ -24,10 +24,8 @@ func awardExportProjectOrder(awardAlias string) string {
 }
 
 type awardExportMember struct {
-	AwardID              uint
-	Name, College        string
-	SubmittedCollegeID   *uint
-	SubmittedCollegeName string
+	AwardID       uint
+	Name, College string
 }
 
 func awardMergedLevel(level, category, name string) string {
@@ -41,10 +39,14 @@ func awardParticipantLabel(pt *int8) string {
 	if pt == nil {
 		return ""
 	}
-	if *pt == 2 {
+	switch *pt {
+	case 2:
 		return "团体"
+	case 1:
+		return "个人"
+	default:
+		return ""
 	}
-	return "个人"
 }
 
 func awardJoinMembers(members []awardExportMember) (names, collegesJoined string) {
@@ -193,7 +195,11 @@ func awardExportScope(c *gin.Context) (*UserAccessScope, bool) {
 
 // year 按 awards.award_time 的实际获奖年份筛选，留空查全部。
 func awardYear(c *gin.Context) (string, bool) {
-	year := c.Query("year")
+	return readAwardYear(c, "year")
+}
+
+func readAwardYear(c *gin.Context, key string) (string, bool) {
+	year := c.Query(key)
 	if year == "" {
 		return "", true
 	}
@@ -205,7 +211,7 @@ func awardYear(c *gin.Context) (string, bool) {
 	}
 	n, err := strconv.Atoi(year)
 	if !valid || err != nil || n < 1000 || n > 9999 {
-		utils.BadRequest(c, "year 参数须为4位获奖年份，留空查全部年份")
+		utils.BadRequest(c, key+" 参数须为4位获奖年份，留空查全部年份")
 		return "", false
 	}
 	return year, true
@@ -349,8 +355,41 @@ func (f awardExportFilter) apply(q, ids *gorm.DB, alias string) *gorm.DB {
 	return f.competitionFilters.apply(q.Where(alias+".id IN (?)", ids), "cd")
 }
 
+// 学院是项目属性。先按整支队伍汇总，再筛本科生，保留研究生队长或成员已确认的归属。
+func awardReportingCollegeJoin(alias string) string {
+	return `LEFT JOIN (
+		SELECT m.award_id, COUNT(DISTINCT m.submitted_college_id) AS confirmed_count, MIN(sc.name) AS confirmed_name,
+		       COUNT(DISTINCT lc.id) AS leader_count, MIN(lc.name) AS leader_college
+		FROM award_members m
+		LEFT JOIN colleges sc ON sc.id = m.submitted_college_id
+		LEFT JOIN colleges lc ON m.is_leader AND lc.name = m.college AND lc.is_valid = TRUE
+		WHERE m.delete_time IS NULL GROUP BY m.award_id
+	) reporting ON reporting.award_id = ` + alias + ".id"
+}
+
+func awardReportingCollege(alias string) string {
+	return fmt.Sprintf(`CASE WHEN reporting.confirmed_count > 0 THEN reporting.confirmed_name
+		WHEN %[1]s.source = 'supplement' AND COALESCE(cd.manager_id,0) = 0 THEN reporting.leader_college
+		ELSE comp_manager.college END AS comp_college,
+		(reporting.confirmed_count > 1 OR (reporting.confirmed_count = 0 AND %[1]s.source = 'supplement'
+		 AND COALESCE(cd.manager_id,0) = 0 AND reporting.leader_count > 1)) AS college_conflict`, alias)
+}
+
+type awardCollegeConflict uint
+
+func (id awardCollegeConflict) Error() string {
+	return fmt.Sprintf("奖项 #%d 存在多个上报学院，请先核对归属", id)
+}
+
+func awardExportQueryError(c *gin.Context, message string, err error) {
+	if _, ok := err.(awardCollegeConflict); ok {
+		utils.Conflict(c, err.Error())
+		return
+	}
+	utils.InternalServerError(c, message, err)
+}
+
 // buildAwardProjectRows 查询并构造附件1数据行（按获奖年份分组）。
-// 上报学院 = 项目首个成员的提交学院，缺省回退赛事所属单位。
 func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, filter awardExportFilter) (map[int][][]interface{}, error) {
 	managedCollege, err := collegeNameForAwardScope(database.DB.WithContext(ctx), scope)
 	if err != nil {
@@ -360,16 +399,17 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, filter a
 		Select(`awards.id, awards.project_name, awards.track, awards.award_level, awards.award_category, awards.award_name,
 			awards.award_time, awards.advisor_info, r.advisor_info AS reg_advisor_info, cd.comp_name, cd.organizer,
 			YEAR(awards.award_time) AS award_year, CASE awards.participation_type
-				WHEN 'team' THEN 2 WHEN 'individual' THEN 1 ELSE cdp.participant_type
-			END AS participant_type, comp_manager.college AS comp_college`).
+				WHEN 'team' THEN 2 WHEN 'individual' THEN 1
+			END AS participant_type, ` + awardReportingCollege("awards")).
 		Joins("JOIN comp_directories cd ON cd.id = awards.comp_id AND cd.delete_time IS NULL").
-		Joins("LEFT JOIN comp_details cdp ON cdp.comp_id = awards.comp_id AND cdp.delete_time IS NULL").
+		Joins(awardReportingCollegeJoin("awards")).
 		Joins("LEFT JOIN registers r ON r.id = awards.reg_id AND r.delete_time IS NULL").
 		Joins("LEFT JOIN users comp_manager ON comp_manager.id = cd.manager_id AND comp_manager.delete_time IS NULL").
 		Order(awardExportProjectOrder("awards"))
 	q = filter.attachmentQuery(q, scope, "awards")
 	var projects []struct {
 		ID                                                       uint
+		CollegeConflict                                          bool
 		ProjectName, Track, AwardLevel, AwardCategory, AwardName string
 		AwardTime                                                *time.Time
 		CompName, Organizer, CompCollege                         string
@@ -402,8 +442,7 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, filter a
 	var members []awardExportMember
 	if len(ids) > 0 {
 		memberQuery := database.DB.WithContext(ctx).Table("award_members am").
-			Select("am.award_id, am.name, am.college, am.submitted_college_id, sc.name AS submitted_college_name").
-			Joins("LEFT JOIN colleges sc ON sc.id = am.submitted_college_id").
+			Select("am.award_id, am.name, am.college").
 			Where("am.award_id IN ? AND am.delete_time IS NULL", ids).Where(undergraduateMember)
 		if err := memberQuery.Order("am.id ASC").Find(&members).Error; err != nil {
 			return nil, err
@@ -428,17 +467,12 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, filter a
 		if advNames == "" {
 			advNames, advColleges = awardExportAdvisors(p.AdvisorInfo, p.RegAdvisorInfo)
 		}
-		// 上报学院：成员提交学院优先，缺省用赛事所属单位
+		if p.CollegeConflict {
+			return nil, awardCollegeConflict(p.ID)
+		}
 		reportCollege := strings.TrimSpace(p.CompCollege)
 		if scope.IsCollegeAdmin() {
 			reportCollege = managedCollege
-		} else {
-			for _, m := range membersByAward[p.ID] {
-				if name := strings.TrimSpace(m.SubmittedCollegeName); name != "" {
-					reportCollege = name
-					break
-				}
-			}
 		}
 		rows[p.AwardYear] = append(rows[p.AwardYear], []interface{}{len(rows[p.AwardYear]) + 1, reportCollege, p.CompName, p.ProjectName, p.Organizer, category + awardExportGrade(p.AwardName, p.AwardLevel), names, colleges, advNames, advColleges, month, awardParticipantLabel(p.ParticipantType), awardExportTrack{AwardID: p.ID, Name: p.Track}})
 	}
@@ -446,17 +480,16 @@ func buildAwardProjectRows(ctx context.Context, scope *UserAccessScope, filter a
 }
 
 // buildAwardStudentRows 查询并构造附件2数据行（按获奖年份分组）。
-// 上报学院 = 成员提交学院，缺省回退赛事所属单位。
 func buildAwardStudentRows(ctx context.Context, scope *UserAccessScope, filter awardExportFilter) (map[int][][]interface{}, error) {
 	managedCollege, err := collegeNameForAwardScope(database.DB.WithContext(ctx), scope)
 	if err != nil {
 		return nil, err
 	}
 	q := database.DB.WithContext(ctx).Table("award_members am").
-		Select("am.student_number, am.name, am.college, am.major, am.remark, a.id AS award_id, a.project_name, a.track, a.award_level, a.award_category, a.award_name, a.award_time, cd.comp_name, YEAR(a.award_time) AS award_year, sc.name AS submitted_college_name, comp_manager.college AS comp_college").
+		Select("am.student_number, am.name, am.college, am.major, am.remark, a.id AS award_id, a.project_name, a.track, a.award_level, a.award_category, a.award_name, a.award_time, cd.comp_name, YEAR(a.award_time) AS award_year, " + awardReportingCollege("a")).
 		Joins("JOIN awards a ON a.id = am.award_id AND a.delete_time IS NULL").
 		Joins("JOIN comp_directories cd ON cd.id = a.comp_id AND cd.delete_time IS NULL").
-		Joins("LEFT JOIN colleges sc ON sc.id = am.submitted_college_id").
+		Joins(awardReportingCollegeJoin("a")).
 		Joins("LEFT JOIN users comp_manager ON comp_manager.id = cd.manager_id AND comp_manager.delete_time IS NULL").
 		Where("am.delete_time IS NULL").Where(undergraduateMember).
 		Order(awardExportProjectOrder("a") + ", am.id ASC")
@@ -468,7 +501,8 @@ func buildAwardStudentRows(ctx context.Context, scope *UserAccessScope, filter a
 		AwardTime                                                                                      *time.Time
 		CompName                                                                                       string
 		AwardYear                                                                                      int
-		SubmittedCollegeName, CompCollege                                                              string
+		CollegeConflict                                                                                bool
+		CompCollege                                                                                    string
 	}
 	if err := q.Find(&list).Error; err != nil {
 		return nil, err
@@ -483,14 +517,14 @@ func buildAwardStudentRows(ctx context.Context, scope *UserAccessScope, filter a
 		if s.AwardTime != nil {
 			month = s.AwardTime.Format("2006-01")
 		}
-		reportCollege := strings.TrimSpace(s.SubmittedCollegeName)
-		studentCollege := s.College
+		if s.CollegeConflict {
+			return nil, awardCollegeConflict(s.AwardID)
+		}
+		reportCollege := strings.TrimSpace(s.CompCollege)
 		if scope.IsCollegeAdmin() {
 			reportCollege = managedCollege
-		} else if reportCollege == "" {
-			reportCollege = strings.TrimSpace(s.CompCollege)
 		}
-		rows[s.AwardYear] = append(rows[s.AwardYear], []interface{}{len(rows[s.AwardYear]) + 1, reportCollege, s.StudentNumber, s.Name, studentCollege, s.Major, s.CompName, s.ProjectName, month, category, awardExportGrade(s.AwardName, s.AwardLevel), s.Remark, awardExportTrack{AwardID: s.AwardID, Name: s.Track}})
+		rows[s.AwardYear] = append(rows[s.AwardYear], []interface{}{len(rows[s.AwardYear]) + 1, reportCollege, s.StudentNumber, s.Name, s.College, s.Major, s.CompName, s.ProjectName, month, category, awardExportGrade(s.AwardName, s.AwardLevel), s.Remark, awardExportTrack{AwardID: s.AwardID, Name: s.Track}})
 	}
 	return rows, nil
 }
@@ -518,7 +552,7 @@ func ExportAwardProjects(c *gin.Context) {
 	unit := awardExportUnit(c, scope)
 	rows, err := buildAwardProjectRows(c.Request.Context(), scope, awardExportFilter{year: year, compID: compID})
 	if err != nil {
-		utils.InternalServerError(c, "查询获奖项目失败", err)
+		awardExportQueryError(c, "查询获奖项目失败", err)
 		return
 	}
 	awardExportWorkbook(c, "projects", year, unit, rows)
@@ -547,7 +581,7 @@ func ExportAwardStudents(c *gin.Context) {
 	unit := awardExportUnit(c, scope)
 	rows, err := buildAwardStudentRows(c.Request.Context(), scope, awardExportFilter{year: year, compID: compID})
 	if err != nil {
-		utils.InternalServerError(c, "查询获奖学生失败", err)
+		awardExportQueryError(c, "查询获奖学生失败", err)
 		return
 	}
 	awardExportWorkbook(c, "students", year, unit, rows)

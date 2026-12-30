@@ -21,14 +21,15 @@ import (
 )
 
 type competitionStatItem struct {
-	ID             uint   `json:"id"`
-	CompName       string `json:"comp_name"`
-	CompLevel      string `json:"comp_level"`
-	CollegeName    string `json:"college_name"`
-	RegCount       int64  `json:"reg_count"`   // 报名人数
-	AwardCount     int64  `json:"award_count"` // 获奖人数
-	AwardTeamCount int64  `json:"award_team_count"`
-	SummaryStatus  int8   `json:"summary_status"` // 总结状态：0未归档 1已归档
+	ID                uint   `json:"id"`
+	CompName          string `json:"comp_name"`
+	CompLevel         string `json:"comp_level"`
+	CollegeName       string `json:"college_name"`
+	RegCount          int64  `json:"reg_count"`           // 普通报名记录数
+	AwardCount        int64  `json:"award_count"`         // 获奖人次
+	AwardStudentCount int64  `json:"award_student_count"` // 去重获奖学生
+	AwardTeamCount    int64  `json:"award_team_count"`
+	SummaryStatus     int8   `json:"summary_status"` // 总结状态：0未归档 1已归档
 }
 
 type levelDistributionItem struct {
@@ -81,7 +82,7 @@ func GetStatisticsDashboard(c *gin.Context) {
 	includeCompetitionStats := c.Query("include_competition_stats") != "false"
 	var cache middleware.CacheRead
 	if !scope.IsCollegeAdmin() {
-		suffix := fmt.Sprintf("v7:%d:%s:%d:m%d:y%s", scope.UserID, scope.RoleCode, managedCollegeID, months, year)
+		suffix := fmt.Sprintf("v9:%d:%s:%d:m%d:y%s", scope.UserID, scope.RoleCode, managedCollegeID, months, year)
 		if !includeCompetitionStats {
 			suffix += ":overview"
 		}
@@ -106,15 +107,12 @@ func GetStatisticsDashboard(c *gin.Context) {
 			Joins("JOIN comp_directories ON comp_directories.id = registers.comp_id AND comp_directories.delete_time IS NULL")
 		return applyCompetitionScope(q, scope, "comp_directories")
 	}
+	ordinaryRegistrations := func() *gorm.DB {
+		return newRegBase().Where("registers.supplement_time IS NULL")
+	}
 
 	newAwardBase := func(awardYear string) *gorm.DB {
 		q := awardAuditQuery(database.DB.WithContext(ctx)).Where("awards.id IN (?)", countedAwardIDs(database.DB, awardYear))
-		return applyCompetitionScope(q, scope, "comp_directories")
-	}
-
-	newSummaryBase := func() *gorm.DB {
-		q := database.DB.WithContext(ctx).Model(&models.Summary{}).
-			Joins("JOIN comp_directories ON comp_directories.id = summaries.comp_id AND comp_directories.delete_time IS NULL")
 		return applyCompetitionScope(q, scope, "comp_directories")
 	}
 
@@ -136,12 +134,18 @@ func GetStatisticsDashboard(c *gin.Context) {
 		return
 	}
 
-	var registrations struct{ Total, Pending, Passed int64 }
-	if err := newRegBase().Select(`COUNT(*) AS total,
-		COUNT(CASE WHEN registers.status IN (0, 3) THEN 1 END) AS pending,
-		COUNT(CASE WHEN registers.status IN (1, 4) THEN 1 END) AS passed`).Scan(&registrations).Error; err != nil {
+	var registrations struct{ Total, Pending, Passed, Supplements int64 }
+	if err := newRegBase().Select(`COUNT(CASE WHEN registers.supplement_time IS NULL THEN 1 END) AS total,
+		COUNT(CASE WHEN registers.status = 0 AND registers.supplement_time IS NULL THEN 1 END) AS pending,
+		COUNT(CASE WHEN registers.status IN (1, 4) AND registers.supplement_time IS NULL THEN 1 END) AS passed,
+		COUNT(CASE WHEN registers.supplement_time IS NOT NULL THEN 1 END) AS supplements`).Scan(&registrations).Error; err != nil {
 		utils.InternalServerError(c, "查询报名总数失败", err)
 		return
+	}
+	var registrationPassRate *float64
+	if registrations.Total > 0 && registrations.Pending == 0 {
+		rate := calcPercent(registrations.Passed, registrations.Total)
+		registrationPassRate = &rate
 	}
 
 	var declarations struct{ Total, Pending int64 }
@@ -153,15 +157,23 @@ func GetStatisticsDashboard(c *gin.Context) {
 		AwardCategory, AwardLevel string
 		Teams, Students           int64
 	}
-	var awardPending, summaryArchived int64
+	var pending struct{ Claims, Proofs int64 }
+	var uniqueStudents int64
+	var summaries struct{ Ended, Archived int64 }
 	if err := errors.Join(
 		newDeclareBase().Select("COUNT(*) AS total, COUNT(CASE WHEN declare_status = 1 THEN 1 END) AS pending").Scan(&declarations).Error,
 		applyAwardAuditScope(awardAuditQuery(database.DB.WithContext(ctx)), scope, "comp_directories").
-			Where("awards.status IN ?", []string{"draft", "pending", "0"}).Count(&awardPending).Error,
+			Select(`COUNT(CASE WHEN awards.source='supplement' AND awards.status='draft' THEN 1 END) AS claims,
+				COUNT(CASE WHEN awards.source='import' AND awards.status IN ? AND awards.proof_status='pending' THEN 1 END) AS proofs`,
+				awardExportFilterStatus()).Scan(&pending).Error,
 		newAwardBase(year).Joins(dashboardMemberJoin).
 			Select(dashboardAwardCounts+", awards.award_category, awards.award_level").
 			Group("awards.award_category, awards.award_level").Scan(&groups).Error,
-		newSummaryBase().Where("summaries.status = ?", 1).Count(&summaryArchived).Error,
+		newAwardBase(year).Joins(dashboardMemberJoin).Distinct("award_members.student_id").Count(&uniqueStudents).Error,
+		newCompBase().Where("comp_directories.status = 2").
+			Select(`COUNT(*) AS ended, COUNT(CASE WHEN EXISTS (
+				SELECT 1 FROM summaries s WHERE s.comp_id=comp_directories.id AND s.delete_time IS NULL AND s.status=1
+			) THEN 1 END) AS archived`).Scan(&summaries).Error,
 	); err != nil {
 		utils.InternalServerError(c, "查询看板指标失败", err)
 		return
@@ -185,7 +197,7 @@ func GetStatisticsDashboard(c *gin.Context) {
 	}
 	partial := false
 
-	pendingAudits := declarations.Pending + registrations.Pending + awardPending
+	pendingAudits := declarations.Pending + registrations.Pending + pending.Claims + pending.Proofs
 
 	levelRows := make([]levelDistributionItem, 0)
 	if err := newCompBase().Select("COALESCE(NULLIF(TRIM(comp_level), ''), '未分类') as name, COUNT(*) as value").
@@ -198,7 +210,7 @@ func GetStatisticsDashboard(c *gin.Context) {
 	}
 
 	collegeRows := make([]collegeRankItem, 0)
-	if err := newRegBase().
+	if err := ordinaryRegistrations().
 		Joins("LEFT JOIN users ON users.id = registers.leader_id").
 		Select("COALESCE(users.college, '未知学院') as name, COUNT(*) as value").
 		Group("users.college").
@@ -231,7 +243,7 @@ func GetStatisticsDashboard(c *gin.Context) {
 	}
 
 	var regMonthRows []monthCount
-	regTrendQuery := newRegBase().Select("DATE_FORMAT(registers.create_time, '%Y-%m') as month, COUNT(*) as value").
+	regTrendQuery := ordinaryRegistrations().Select("DATE_FORMAT(registers.create_time, '%Y-%m') as month, COUNT(*) as value").
 		Where("registers.create_time >= ? AND registers.create_time < ?", firstMonth, nextMonth).
 		Group("DATE_FORMAT(registers.create_time, '%Y-%m')")
 	if err := regTrendQuery.Scan(&regMonthRows).Error; err != nil {
@@ -270,14 +282,15 @@ func GetStatisticsDashboard(c *gin.Context) {
 		{Name: "已申报", Value: declarations.Total},
 		{Name: "已报名", Value: registrations.Total},
 		{Name: "已获奖", Value: approved.Teams},
-		{Name: "已归档总结", Value: summaryArchived},
+		{Name: "已归档总结", Value: summaries.Archived},
 	}
 
 	todos := []todoItem{
 		{Title: "赛事申报待审核", Value: declarations.Pending, Path: "/competition/audit"},
-		{Title: "报名待审核", Value: registrations.Pending, Path: "/register/audit"},
-		{Title: "获奖待审核", Value: awardPending, Path: "/award/audit"},
-		{Title: "总结待归档", Value: maxInt64(totalCompetitions-summaryArchived, 0), Path: "/summary/summary-list"},
+		{Title: "报名待审核", Value: registrations.Pending, Path: "/register/audit?status=0"},
+		{Title: "获奖待审核", Value: pending.Claims, Path: "/award/audit?source=supplement&status=0"},
+		{Title: "导入证明待审核", Value: pending.Proofs, Path: "/award/audit?source=proof&status=0"},
+		{Title: "总结待归档", Value: summaries.Ended - summaries.Archived, Path: "/summary/summary-list?summary_status=0"},
 	}
 
 	responseData := gin.H{
@@ -285,13 +298,17 @@ func GetStatisticsDashboard(c *gin.Context) {
 		"msg":  "获取成功",
 		"data": gin.H{
 			"summary": gin.H{
-				"total_competitions":     totalCompetitions,
-				"total_registrations":    registrations.Total,
-				"pending_audits":         pendingAudits,
-				"total_awards":           approved.Teams,
-				"total_award_students":   approved.Students,
-				"registration_pass_rate": calcPercent(registrations.Passed, registrations.Total),
-				"summary_archive_rate":   calcPercent(summaryArchived, totalCompetitions),
+				"total_competitions":             totalCompetitions,
+				"total_registrations":            registrations.Total,
+				"total_supplement_registrations": registrations.Supplements,
+				"pending_registrations":          registrations.Pending,
+				"pending_audits":                 pendingAudits,
+				"total_awards":                   approved.Teams,
+				"total_award_students":           approved.Students,
+				"unique_award_students":          uniqueStudents,
+				"registration_pass_rate":         registrationPassRate,
+				"ended_competitions":             summaries.Ended,
+				"summary_archive_rate":           calcPercent(summaries.Archived, summaries.Ended),
 			},
 			"award_categories": categories,
 			"distributions": gin.H{
@@ -338,26 +355,27 @@ func GetStatisticsDashboard(c *gin.Context) {
 	c.JSON(http.StatusOK, responseData)
 }
 
-// 先按赛事汇总再排序。没有有效成员的奖项仍计入团队数，学生人次为零。
+// 先按赛事汇总再排序。没有有效成员的奖项仍计入项目数，学生人次为零。
 const dashboardMemberJoin = "LEFT JOIN award_members ON award_members.award_id = awards.id AND award_members.delete_time IS NULL"
 const dashboardAwardCounts = "COUNT(DISTINCT awards.id) AS teams, COUNT(award_members.id) AS students"
 
 func dashboardAwardJoin(q *gorm.DB, year string) *gorm.DB {
 	counts := q.Session(&gorm.Session{NewDB: true}).Table("awards").
-		Select("awards.comp_id, "+dashboardAwardCounts).
+		Select("awards.comp_id, "+dashboardAwardCounts+", COUNT(DISTINCT award_members.student_id) AS unique_students").
 		Joins(dashboardMemberJoin).
 		Where("awards.id IN (?)", countedAwardIDs(q, year)).Group("awards.comp_id")
 	return q.Joins("LEFT JOIN (?) award_counts ON award_counts.comp_id = comp_directories.id", counts)
 }
 
 const dashboardRegistrationCount = `(SELECT COUNT(*) FROM registers
-	WHERE registers.comp_id = comp_directories.id AND registers.delete_time IS NULL)`
+	WHERE registers.comp_id = comp_directories.id AND registers.delete_time IS NULL AND registers.supplement_time IS NULL)`
 
 func dashboardCompetitionStats(q *gorm.DB, year string) *gorm.DB {
 	return dashboardAwardJoin(q, year).Select(`comp_directories.id, comp_directories.comp_name, comp_directories.comp_level,
 		COALESCE(NULLIF(TRIM(comp_manager.college), ''), '未知学院') AS college_name,
 		` + dashboardRegistrationCount + ` AS reg_count,
 		COALESCE(award_counts.students, 0) AS award_count,
+		COALESCE(award_counts.unique_students, 0) AS award_student_count,
 		COALESCE(award_counts.teams, 0) AS award_team_count,
 		COALESCE((SELECT status FROM summaries WHERE summaries.comp_id = comp_directories.id
 			AND summaries.delete_time IS NULL LIMIT 1), 0) AS summary_status`)
@@ -380,6 +398,8 @@ func GetDashboardCompetitionStats(c *gin.Context) {
 		sortColumn = "reg_count"
 	case "award_team_count":
 		sortColumn = "award_team_count"
+	case "award_student_count":
+		sortColumn = "award_student_count"
 	}
 	direction := " DESC"
 	if c.Query("order") == "ascending" {
@@ -400,7 +420,7 @@ func GetDashboardCompetitionStats(c *gin.Context) {
 	if scope.IsSchoolAdmin() {
 		// 校级管理员共享全校统计，其他范围不读写此缓存。
 		filters, _ := json.Marshal([]string{filter.name, filter.level, filter.college, year, sortColumn, direction})
-		suffix := fmt.Sprintf("competitions:v1:school:%t:%d:%d:%x", ranking, page, size, sha256.Sum256(filters))
+		suffix := fmt.Sprintf("competitions:v2:school:%t:%d:%d:%x", ranking, page, size, sha256.Sum256(filters))
 		cache = middleware.BeginCacheRead(ctx, middleware.DashboardCache, suffix)
 		defer cache.Finish()
 		var result competitionStatsPage
@@ -439,13 +459,6 @@ func GetDashboardCompetitionStats(c *gin.Context) {
 	result := competitionStatsPage{List: list, Total: total}
 	cache.Store(ctx, result, time.Minute)
 	utils.Success(c, result)
-}
-
-func maxInt64(a int64, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 func invalidateDashboard(ctx context.Context) {

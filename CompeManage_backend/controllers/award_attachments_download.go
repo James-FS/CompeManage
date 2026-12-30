@@ -72,7 +72,11 @@ func DownloadAwardAttachments(c *gin.Context) {
 			return
 		}
 		competition = *scopedCompetition
-		if err := db.Where("comp_id = ? AND delete_time IS NULL AND status IN ?", compID, []string{"approved", "1"}).Order("id ASC").Find(&awards).Error; err != nil {
+		query, ok := competitionAwardRows(c, db, compID)
+		if !ok {
+			return
+		}
+		if err := query.Order("id ASC").Find(&awards).Error; err != nil {
 			utils.InternalServerError(c, "查询赛事获奖附件失败", err)
 			return
 		}

@@ -88,7 +88,7 @@ func UpdateStudentAwardProofs(c *gin.Context) {
 	}
 	defer tx.Rollback()
 	var a models.Award
-	err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Members").Preload("Register").First(&a, uint(id)).Error
+	err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(activeAwardCompetition).Preload("Members").Preload("Register").First(&a, uint(id)).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		utils.NotFound(c, "获奖记录不存在")
 		return
@@ -138,6 +138,9 @@ func UpdateStudentAwardProofs(c *gin.Context) {
 		utils.InternalServerError(c, "提交证明失败", err)
 		return
 	}
+	if a.Source == "import" {
+		invalidateDashboard(c.Request.Context())
+	}
 	utils.SuccessWithMessage(c, "证明已更新", nil)
 }
 
@@ -174,5 +177,6 @@ func AuditAwardProofs(c *gin.Context) {
 		awardEditConflict(c)
 		return
 	}
+	invalidateDashboard(c.Request.Context())
 	utils.SuccessWithMessage(c, "证明审核完成", nil)
 }

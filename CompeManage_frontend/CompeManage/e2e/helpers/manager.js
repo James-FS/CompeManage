@@ -23,7 +23,8 @@ export async function searchAndPickManager(page, options = {}) {
 
   const rows = dialog.locator('.el-table__body tr')
   await rows.first().waitFor({ state: 'visible', timeout: 10000 })
-  await rows.first().locator('button:has-text("选择")').click()
+  await rows.first().getByRole('button', { name: '添加', exact: true }).click()
+  await dialog.getByRole('button', { name: '确定选择' }).click()
 
   await expect(dialog).not.toBeVisible({ timeout: 5000 })
 }

@@ -104,12 +104,14 @@ func dashboardCountOK(mock sqlmock.Sqlmock, n int) {
 		WillReturnRows(sqlmock.NewRows([]string{"total", "pending", "passed"}).AddRow(n, n, 0))
 	mock.ExpectQuery("SELECT COUNT.* FROM .comp_declarations.").
 		WillReturnRows(sqlmock.NewRows([]string{"total", "pending"}).AddRow(n, n))
-	mock.ExpectQuery("SELECT count.* FROM .awards.").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(n))
+	mock.ExpectQuery("SELECT COUNT.* AS claims.* AS proofs FROM .awards.").
+		WillReturnRows(sqlmock.NewRows([]string{"claims", "proofs"}).AddRow(n, 0))
 	mock.ExpectQuery("SELECT COUNT.* FROM .awards.").
 		WillReturnRows(sqlmock.NewRows([]string{"teams", "students"}).AddRow(n, n))
-	mock.ExpectQuery("SELECT count.* FROM .summaries.").
+	mock.ExpectQuery("SELECT COUNT.*DISTINCT.*award_members.*student_id.*").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(n))
+	mock.ExpectQuery("SELECT COUNT.* AS ended.* AS archived FROM .comp_directories.").
+		WillReturnRows(sqlmock.NewRows([]string{"ended", "archived"}).AddRow(n, n))
 }
 
 func TestGetStatisticsDashboard_MonthsClampAndFallbacks(t *testing.T) {

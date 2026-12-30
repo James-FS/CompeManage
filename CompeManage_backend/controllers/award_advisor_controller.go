@@ -83,7 +83,7 @@ const advisorAwardRelation = `EXISTS (SELECT 1 FROM award_advisors aa WHERE aa.a
 
 func advisorAwardScope(db *gorm.DB, username string) *gorm.DB {
 	return db.Where(advisorAwardRelation, username).
-		Where(`EXISTS (SELECT 1 FROM comp_directories cd WHERE cd.id = awards.comp_id AND cd.delete_time IS NULL)`)
+		Where(activeAwardCompetition)
 }
 
 func advisorCanEditAward(a models.Award) bool {
@@ -406,12 +406,7 @@ func UpdateAdvisorAward(c *gin.Context) {
 		if err := tx.Create(&models.AwardChange{AwardID: a.ID, OperatorID: user.ID, OperatorName: user.Realname, Before: before, After: awardEditSnapshot(a)}).Error; err != nil {
 			return err
 		}
-		if a.RegID != 0 {
-			if err := tx.Model(&models.Register{}).Where("id = ? AND status = 5", a.RegID).Update("status", 3).Error; err != nil {
-				return err
-			}
-		}
-		return nil
+		return updateSingleAwardSupplement(tx, a.RegID, a.ID, models.RegistrationSupplementPending, "")
 	})
 	if err != nil {
 		switch responseCode {

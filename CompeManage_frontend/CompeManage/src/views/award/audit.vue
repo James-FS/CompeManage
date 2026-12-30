@@ -1,14 +1,16 @@
 <script setup>
 import { ref, reactive, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Search, Refresh, CircleCheck, CircleClose, Trophy, Filter } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 import { readRequestFailure } from '@/utils/requestFeedback'
+import { awardCategories, awardLevelOptions } from '@/config/awardOptions'
 import api from '@/api/index.js'
 import { passAfterReview } from './passAward'
 
 const router = useRouter()
+const route = useRoute()
 const awardList = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -48,7 +50,9 @@ function consumeSavedAuditListState() {
   return serialized ? JSON.parse(serialized) : null
 }
 
-const savedAuditListState = consumeSavedAuditListState()
+const pendingOnly = route.query.status === '0'
+const previousListState = consumeSavedAuditListState()
+const savedAuditListState = pendingOnly ? null : previousListState
 const savedPage = Number.isInteger(savedAuditListState?.page) && savedAuditListState.page > 0
   ? savedAuditListState.page
   : 1
@@ -60,7 +64,7 @@ const queryForm = reactive({
   page: savedPage,
   pageSize: savedPageSize,
   keyword: savedAuditListState?.keyword ?? '', // 学生姓名/学号
-  status: savedAuditListState?.status ?? '', // 审核状态
+  status: pendingOnly ? 0 : savedAuditListState?.status ?? '',
   award_level: savedAuditListState?.award_level ?? '', // 获奖等级
   comp_name: savedAuditListState?.comp_name ?? '', // 赛事名称
 })
@@ -78,7 +82,7 @@ const handleSelectionChange = (val) => {
   selectedRows.value = val
 }
 
-const auditSource = ref('supplement')
+const auditSource = ref(route.query.source === 'proof' ? 'proof' : 'supplement')
 const proofRow = ref(null)
 const proofReason = ref('')
 const reviewingProof = ref(false)
@@ -291,17 +295,9 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
 
         <el-form-item label="获奖等级">
           <el-select v-model="queryForm.award_level" placeholder="全部等级" style="width: 140px" clearable @change="applyAwardFilters">
-            <el-option label="国家级特等奖" value="国家级特等奖" />
-            <el-option label="国家级一等奖" value="国家级一等奖" />
-            <el-option label="国家级二等奖" value="国家级二等奖" />
-            <el-option label="国家级三等奖" value="国家级三等奖" />
-            <el-option label="省级特等奖" value="省级特等奖" />
-            <el-option label="省级一等奖" value="省级一等奖" />
-            <el-option label="省级二等奖" value="省级二等奖" />
-            <el-option label="省级三等奖" value="省级三等奖" />
-            <el-option label="校级特等奖" value="校级特等奖" />
-            <el-option label="校级一等奖" value="校级一等奖" />
-            <el-option label="校级二等奖" value="校级二等奖" />
+            <el-option-group v-for="category in awardCategories" :key="category" :label="category">
+              <el-option v-for="level in awardLevelOptions" :key="level" :label="category + level" :value="category + level" />
+            </el-option-group>
           </el-select>
         </el-form-item>
 

@@ -335,7 +335,7 @@ func TestUpdateAwardMember_DuplicateStudent(t *testing.T) {
 	UpdateAwardMember(c)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "已有其他获奖记录")
+	assert.Contains(t, w.Body.String(), "已在本队成员名单内")
 }
 
 func TestUpdateAwardMember_StudentChangeSuccess(t *testing.T) {
@@ -359,6 +359,7 @@ func TestUpdateAwardMember_StudentChangeSuccess(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectExec("UPDATE `award_members` SET").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT claim.id AS claim_id.*FROM awards claim").WillReturnRows(sqlmock.NewRows([]string{"claim_id"}))
 	mock.ExpectCommit()
 
 	body := map[string]interface{}{"remark": "更换成员", "student_id": "S002"}
@@ -457,6 +458,7 @@ func TestUpdateAwardTeam_SuccessWithAdvisors(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectExec("UPDATE `awards` SET").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT claim.id AS claim_id.*FROM awards claim").WillReturnRows(sqlmock.NewRows([]string{"claim_id"}))
 	// replaceAwardAdvisors：工号回查 + 物理删 + 重建 + 镜像
 	mock.ExpectQuery("SELECT .* FROM `users`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "username", "realname", "college", "identity_type"}).

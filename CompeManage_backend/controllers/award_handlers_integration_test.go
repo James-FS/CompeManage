@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -175,9 +176,22 @@ func TestAwardHandlersMySQL(t *testing.T) {
 		require.Equal(t, 200, w.Code)
 		require.Contains(t, w.Body.String(), "补录学生C")
 
-		// 无效 status 字符串走 0 映射，仍 200
-		w = invoke("GET", "/api/award/audit/list?status=99&source=all", "school_admin", nil, schoolAdmin.ID, nil, GetAwardAuditList)
-		require.Equal(t, 200, w.Code)
+		for _, filter := range []string{"status=99&source=all", "status=approved", "status=3&source=proof"} {
+			w = invoke("GET", "/api/award/audit/list?"+filter, "school_admin", nil, schoolAdmin.ID, nil, GetAwardAuditList)
+			require.Equal(t, 400, w.Code)
+		}
+
+		for _, level := range []string{"省部级金奖", "校赛三等奖", "国际级三等奖", "国家级三等奖"} {
+			require.NoError(t, db.Create(&models.Award{
+				CompID: schoolComp.ID, Source: "supplement", Status: "draft", AwardLevel: level, AdvisorInfo: "[]",
+			}).Error)
+		}
+		for selected, stored := range map[string]string{"省部级一等奖": "省部级金奖", "校级三等奖": "校赛三等奖", "国际级三等奖": "国际级三等奖"} {
+			w = invoke("GET", "/api/award/audit/list?status=0&award_level="+url.QueryEscape(selected), "school_admin", nil, schoolAdmin.ID, nil, GetAwardAuditList)
+			require.Equal(t, 200, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), stored)
+			require.Contains(t, w.Body.String(), `"total":1`)
+		}
 	})
 
 	t.Run("SubmitStudentAwardSupplement edge cases", func(t *testing.T) {
