@@ -196,7 +196,7 @@ export const api = {
   deleteReviewTask: (id, params) => del(`/api/review/task/${id}`, params),
   getReviewProgress: (params) => get('/api/review/progress', params),
   getReviewResultList: (params, options) => get('/api/review/result/list', params, options),
-  confirmReviewResult: (data) => post('/api/review/result/confirm', data),
+  confirmReviewResult: (data, options) => post('/api/review/result/confirm', data, options),
   // 专家
   getMyReviewTasks: (params) => get('/api/review/my/tasks', params),
   getMyReviewWorks: (params, config) => get('/api/review/my/works', params, config),

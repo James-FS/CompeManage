@@ -5,7 +5,6 @@ import (
 	"CompeManage_backend/models"
 	"CompeManage_backend/utils"
 	"context"
-	"encoding/json"
 	"math"
 	"net/http"
 	"strconv"
@@ -688,427 +687,6 @@ func GetReviewProgress(c *gin.Context) {
 	})
 }
 
-// GetReviewResultList 查看评审结果汇总
-func GetReviewResultList(c *gin.Context) {
-	compIDStr := c.Query("comp_id")
-	if compIDStr == "" {
-		utils.BadRequest(c, "缺少 comp_id 参数")
-		return
-	}
-	compID, err := strconv.ParseUint(compIDStr, 10, 32)
-	if err != nil {
-		utils.BadRequest(c, "comp_id 参数格式错误")
-		return
-	}
-	if !requireCompetitionAccessIfScoped(c, uint(compID)) {
-		return
-	}
-
-	var comp models.CompDirectory
-	if err := database.DB.WithContext(c.Request.Context()).Select("id, comp_name").First(&comp, compID).Error; err != nil {
-		utils.NotFound(c, "赛事不存在")
-		return
-	}
-
-	var detail models.CompDetail
-	database.DB.WithContext(c.Request.Context()).Where("comp_id = ?", compID).First(&detail)
-
-	revEndStr := ""
-	if isValidTime(detail.ReviewEndTime) {
-		revEndStr = detail.ReviewEndTime.Format("2006-01-02T15:04:05Z")
-	}
-
-	// 检查是否全部完成
-	var totalRecords, reviewedCount int64
-	database.DB.WithContext(c.Request.Context()).Model(&models.ReviewRecord{}).Where("comp_id = ?", compID).Count(&totalRecords)
-	database.DB.WithContext(c.Request.Context()).Model(&models.ReviewRecord{}).Where("comp_id = ? AND status = 1", compID).Count(&reviewedCount)
-	allReviewed := totalRecords > 0 && totalRecords == reviewedCount
-
-	// 是否已生成获奖
-	var awardCount int64
-	database.DB.WithContext(c.Request.Context()).Model(&models.Award{}).
-		Where("comp_id = ? AND source = ?", compID, "review").Count(&awardCount)
-	hasAward := awardCount > 0
-
-	// 按报名记录分组计算平均分
-	var records []models.ReviewRecord
-	database.DB.WithContext(c.Request.Context()).Where("comp_id = ?", compID).Find(&records)
-
-	type RegScore struct {
-		RegID   uint
-		Scores  []float64
-		Details []gin.H
-	}
-
-	regMap := make(map[uint]*RegScore)
-	var expertNames = make(map[uint]string)
-
-	for _, r := range records {
-		if _, ok := regMap[r.RegID]; !ok {
-			regMap[r.RegID] = &RegScore{RegID: r.RegID}
-		}
-		rs := regMap[r.RegID]
-
-		if r.Score != nil {
-			rs.Scores = append(rs.Scores, *r.Score)
-
-			if _, ok := expertNames[r.ExpertID]; !ok {
-				var user models.User
-				database.DB.WithContext(c.Request.Context()).Select("realname").First(&user, r.ExpertID)
-				expertNames[r.ExpertID] = user.Realname
-			}
-
-			rs.Details = append(rs.Details, gin.H{
-				"expert_name": expertNames[r.ExpertID],
-				"score":       *r.Score,
-				"comment":     r.Comment,
-			})
-		}
-	}
-
-	type ResultItem struct {
-		Rank        uint     `json:"rank"`
-		RegID       uint     `json:"reg_id"`
-		TeamName    string   `json:"team_name"`
-		Members     []string `json:"members"`
-		AvgScore    float64  `json:"avg_score"`
-		Scores      []gin.H  `json:"scores"`
-		IsAbnormal  bool     `json:"is_abnormal"`
-		SubmittedAt string   `json:"submitted_at"`
-	}
-
-	type regInfo struct {
-		regID       uint
-		teamName    string
-		members     []string
-		submittedAt time.Time
-	}
-
-	regInfoMap := make(map[uint]regInfo)
-	var regIDs []uint
-	for rid := range regMap {
-		regIDs = append(regIDs, rid)
-	}
-	if len(regIDs) > 0 {
-		var regs []models.Register
-		database.DB.WithContext(c.Request.Context()).Preload("Members").Where("id IN ?", regIDs).Find(&regs)
-		for _, r := range regs {
-			var memberNames []string
-			for _, m := range r.Members {
-				memberNames = append(memberNames, m.Name)
-			}
-			regInfoMap[r.ID] = regInfo{
-				regID:       r.ID,
-				teamName:    r.TeamName,
-				members:     memberNames,
-				submittedAt: r.UpdatedAt,
-			}
-		}
-	}
-
-	var list []ResultItem
-	for _, rs := range regMap {
-		avg := 0.0
-		if len(rs.Scores) > 0 {
-			sum := 0.0
-			for _, s := range rs.Scores {
-				sum += s
-			}
-			avg = math.Round(sum/float64(len(rs.Scores))*10) / 10
-		}
-
-		isAbnormal := false
-		if len(rs.Scores) >= 2 {
-			minS, maxS := rs.Scores[0], rs.Scores[0]
-			for _, s := range rs.Scores {
-				if s < minS {
-					minS = s
-				}
-				if s > maxS {
-					maxS = s
-				}
-			}
-			if maxS-minS >= 30 {
-				isAbnormal = true
-			}
-		}
-
-		info := regInfoMap[rs.RegID]
-		submittedStr := ""
-		if isValidTime(info.submittedAt) {
-			submittedStr = info.submittedAt.Format("2006-01-02T15:04:05Z")
-		}
-
-		list = append(list, ResultItem{
-			RegID:       rs.RegID,
-			TeamName:    info.teamName,
-			Members:     info.members,
-			AvgScore:    avg,
-			Scores:      rs.Details,
-			IsAbnormal:  isAbnormal,
-			SubmittedAt: submittedStr,
-		})
-	}
-
-	// 排序：avg_score 降序，submitted_at 升序，reg_id 升序
-	for i := 0; i < len(list); i++ {
-		for j := i + 1; j < len(list); j++ {
-			swap := false
-			if list[j].AvgScore > list[i].AvgScore {
-				swap = true
-			} else if list[j].AvgScore == list[i].AvgScore {
-				if list[j].SubmittedAt < list[i].SubmittedAt {
-					swap = true
-				} else if list[j].SubmittedAt == list[i].SubmittedAt && list[j].RegID < list[i].RegID {
-					swap = true
-				}
-			}
-			if swap {
-				list[i], list[j] = list[j], list[i]
-			}
-		}
-	}
-
-	// 分配排名
-	for i := range list {
-		list[i].Rank = uint(i + 1)
-	}
-
-	utils.Success(c, gin.H{
-		"comp_id":         compID,
-		"comp_name":       comp.CompName,
-		"review_end_time": revEndStr,
-		"all_reviewed":    allReviewed,
-		"has_award":       hasAward,
-		"list":            list,
-		"total":           len(list),
-	})
-}
-
-// ConfirmReviewResult 确认结果并生成获奖
-func ConfirmReviewResult(c *gin.Context) {
-	var req struct {
-		CompID      uint `json:"comp_id" binding:"required"`
-		AwardCounts []struct {
-			Level string `json:"level" binding:"required"`
-			Count int    `json:"count" binding:"required"`
-		} `json:"award_counts" binding:"required"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.BadRequest(c, "参数错误")
-		return
-	}
-	if !requireCompetitionAccessIfScoped(c, req.CompID) {
-		return
-	}
-
-	var detail models.CompDetail
-	if err := database.DB.WithContext(c.Request.Context()).Where("comp_id = ?", req.CompID).First(&detail).Error; err != nil {
-		utils.NotFound(c, "赛事配置不存在")
-		return
-	}
-
-	// 校验评审时间已结束
-	if isValidTime(detail.ReviewEndTime) && time.Now().Before(detail.ReviewEndTime) {
-		utils.BadRequest(c, "评审尚未结束，无法确认结果")
-		return
-	}
-
-	// 校验所有 ReviewRecord 已完成
-	var unreviewedCount int64
-	database.DB.WithContext(c.Request.Context()).Model(&models.ReviewRecord{}).
-		Where("comp_id = ? AND status = 0", req.CompID).Count(&unreviewedCount)
-	if unreviewedCount > 0 {
-		utils.BadRequest(c, "还有 "+strconv.FormatInt(unreviewedCount, 10)+" 份作品未完成评审，无法确认结果")
-		return
-	}
-
-	// 检查是否已有 Source="review" 的 Award
-	var existingAward int64
-	database.DB.WithContext(c.Request.Context()).Model(&models.Award{}).
-		Where("comp_id = ? AND source = ?", req.CompID, "review").Count(&existingAward)
-	if existingAward > 0 {
-		utils.Error(c, 409, 409, "该赛事已生成获奖名单，如需重新生成请先删除已有获奖记录")
-		return
-	}
-
-	// 解析 AwardHierarchy
-	var hierarchy []string
-	if detail.AwardHierarchy != "" {
-		json.Unmarshal([]byte(detail.AwardHierarchy), &hierarchy)
-	}
-
-	// 获取排名结果
-	var records []models.ReviewRecord
-	database.DB.WithContext(c.Request.Context()).Where("comp_id = ? AND status = 1", req.CompID).Find(&records)
-
-	type regAvg struct {
-		regID       uint
-		avgScore    float64
-		submittedAt time.Time
-	}
-	regMap := make(map[uint]*regAvg)
-	for _, r := range records {
-		if _, ok := regMap[r.RegID]; !ok {
-			regMap[r.RegID] = &regAvg{regID: r.RegID}
-		}
-		if r.Score != nil {
-			ra := regMap[r.RegID]
-			ra.avgScore = (ra.avgScore*float64(len(regMap)) + *r.Score) / (float64(len(regMap)) + 1) // 逐步平均
-		}
-	}
-
-	// 重新计算平均分
-	regAvgs := make(map[uint]float64)
-	for rid := range regMap {
-		var scores []float64
-		for _, r := range records {
-			if r.RegID == rid && r.Score != nil {
-				scores = append(scores, *r.Score)
-			}
-		}
-		if len(scores) > 0 {
-			sum := 0.0
-			for _, s := range scores {
-				sum += s
-			}
-			regAvgs[rid] = math.Round(sum/float64(len(scores))*10) / 10
-		}
-	}
-
-	// 获取作品信息
-	var regs []models.Register
-	var regIDs []uint
-	for rid := range regAvgs {
-		regIDs = append(regIDs, rid)
-	}
-	database.DB.WithContext(c.Request.Context()).Where("id IN ?", regIDs).Find(&regs)
-	regInfoMap := make(map[uint]models.Register)
-	for _, r := range regs {
-		regInfoMap[r.ID] = r
-	}
-
-	// 构建排名列表
-	type rankItem struct {
-		regID       uint
-		avgScore    float64
-		submittedAt time.Time
-	}
-	var ranked []rankItem
-	for rid, avg := range regAvgs {
-		info := regInfoMap[rid]
-		ranked = append(ranked, rankItem{regID: rid, avgScore: avg, submittedAt: info.UpdatedAt})
-	}
-
-	// 排序
-	for i := 0; i < len(ranked); i++ {
-		for j := i + 1; j < len(ranked); j++ {
-			swap := false
-			if ranked[j].avgScore > ranked[i].avgScore {
-				swap = true
-			} else if ranked[j].avgScore == ranked[i].avgScore {
-				if ranked[j].submittedAt.Before(ranked[i].submittedAt) {
-					swap = true
-				} else if ranked[j].submittedAt.Equal(ranked[i].submittedAt) && ranked[j].regID < ranked[i].regID {
-					swap = true
-				}
-			}
-			if swap {
-				ranked[i], ranked[j] = ranked[j], ranked[i]
-			}
-		}
-	}
-
-	totalWorks := len(ranked)
-
-	// 校验 award_counts 各 level 与 hierarchy 一致
-	levelMap := make(map[string]bool)
-	for _, h := range hierarchy {
-		levelMap[h] = true
-	}
-
-	// 自动调整名额
-	totalAwardSlots := 0
-	for _, ac := range req.AwardCounts {
-		totalAwardSlots += ac.Count
-	}
-	if totalAwardSlots > totalWorks {
-		// 从高到低缩减
-		remaining := totalWorks
-		for i := 0; i < len(req.AwardCounts) && remaining > 0; i++ {
-			if req.AwardCounts[i].Count > remaining {
-				req.AwardCounts[i].Count = remaining
-			}
-			remaining -= req.AwardCounts[i].Count
-		}
-	}
-
-	// 获取 CompDirectory 用于拼接 AwardLevel
-	var comp models.CompDirectory
-	if err := database.DB.WithContext(c.Request.Context()).Select("comp_level").First(&comp, req.CompID).Error; err != nil {
-		utils.InternalServerError(c, "读取赛事级别失败", err)
-		return
-	}
-
-	levelPrefix := comp.CompLevel // "校级"/"省级"/"国家级"/"国际级"
-
-	now := time.Now()
-	tx := database.DB.WithContext(c.Request.Context()).Begin()
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-			panic(r)
-		}
-	}()
-
-	rankIdx := 0
-	for _, ac := range req.AwardCounts {
-		// 查找该 level 在 hierarchy 中的索引
-		levelRank := 99
-		for idx, h := range hierarchy {
-			if h == ac.Level {
-				levelRank = idx + 1
-				break
-			}
-		}
-
-		for i := 0; i < ac.Count && rankIdx < totalWorks; i++ {
-			item := ranked[rankIdx]
-			award := models.Award{
-				CompID:        req.CompID,
-				RegID:         item.regID,
-				LevelRank:     levelRank,
-				AwardLevel:    levelPrefix + ac.Level,
-				AwardName:     ac.Level,
-				AwardCategory: levelPrefix,
-				AdvisorInfo:   "[]",
-				Status:        "approved",
-				Source:        "review",
-				AwardTime:     &now,
-			}
-			if err := tx.Create(&award).Error; err != nil {
-				tx.Rollback()
-				utils.InternalServerError(c, "创建获奖记录失败", err)
-				return
-			}
-			if err := database.EnsureAwardMembers(tx, award.ID); err != nil {
-				tx.Rollback()
-				utils.InternalServerError(c, "写入评审获奖成员失败", err)
-				return
-			}
-			rankIdx++
-		}
-	}
-
-	if err := tx.Commit().Error; err != nil {
-		utils.InternalServerError(c, "确认结果失败", err)
-		return
-	}
-
-	invalidateDashboard(c.Request.Context())
-	utils.SuccessWithMessage(c, "获奖名单已生成", gin.H{"total_awards": rankIdx})
-}
-
 // ========== 专家 API ==========
 
 // GetMyReviewAccess reports whether the current account can enter reviewer pages.
@@ -1404,9 +982,9 @@ func GetReviewWorkDetail(c *gin.Context) {
 // SubmitReview 首次提交评审打分
 func SubmitReview(c *gin.Context) {
 	var req struct {
-		RecordID uint    `json:"record_id" binding:"required"`
-		Score    float64 `json:"score" binding:"required"`
-		Comment  string  `json:"comment"`
+		RecordID uint     `json:"record_id" binding:"required"`
+		Score    *float64 `json:"score" binding:"required"`
+		Comment  string   `json:"comment"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		utils.BadRequest(c, "参数错误")
@@ -1420,7 +998,7 @@ func SubmitReview(c *gin.Context) {
 	}
 	expertID := userIDVal.(uint)
 
-	if req.Score < 0 || req.Score > 100 {
+	if *req.Score < 0 || *req.Score > 100 {
 		utils.BadRequest(c, "分数必须在 0-100 之间")
 		return
 	}
@@ -1450,20 +1028,21 @@ func SubmitReview(c *gin.Context) {
 		}
 	}
 
-	score := math.Round(req.Score*10) / 10
+	score := math.Round(*req.Score*10) / 10
 	now := time.Now()
 
-	tx := database.DB.WithContext(c.Request.Context()).Begin()
-	tx.Model(&record).Updates(map[string]interface{}{
-		"score":       score,
-		"comment":     req.Comment,
-		"status":      1,
-		"reviewed_at": now,
+	err := database.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&record).Updates(map[string]any{
+			"score": score, "comment": req.Comment, "status": 1, "reviewed_at": now,
+		}).Error; err != nil {
+			return err
+		}
+		return updateTaskStatus(tx, record.TaskID)
 	})
-
-	// 更新 ReviewTask 状态
-	updateTaskStatus(tx, record.TaskID)
-	tx.Commit()
+	if err != nil {
+		utils.InternalServerError(c, "提交评分失败", err)
+		return
+	}
 
 	clearReviewProgressCache(c.Request.Context(), record.CompID)
 	clearReviewResultCache(c.Request.Context(), record.CompID)
@@ -1482,8 +1061,8 @@ func UpdateReview(c *gin.Context) {
 	}
 
 	var req struct {
-		Score   float64 `json:"score" binding:"required"`
-		Comment string  `json:"comment"`
+		Score   *float64 `json:"score" binding:"required"`
+		Comment string   `json:"comment"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		utils.BadRequest(c, "参数错误")
@@ -1497,7 +1076,7 @@ func UpdateReview(c *gin.Context) {
 	}
 	expertID := userIDVal.(uint)
 
-	if req.Score < 0 || req.Score > 100 {
+	if *req.Score < 0 || *req.Score > 100 {
 		utils.BadRequest(c, "分数必须在 0-100 之间")
 		return
 	}
@@ -1527,28 +1106,22 @@ func UpdateReview(c *gin.Context) {
 		}
 	}
 
-	score := math.Round(req.Score*10) / 10
+	score := math.Round(*req.Score*10) / 10
 	now := time.Now()
 
 	// 保存原值
-	originalScore := record.Score
-	originalComment := &record.Comment
+	updates := map[string]any{"score": score, "comment": req.Comment, "reviewed_at": now}
 	if record.OriginalScore == nil {
-		originalScore = record.Score
+		updates["original_score"] = record.Score
 	}
 	if record.OriginalComment == nil {
-		originalComment = &record.Comment
+		updates["original_comment"] = record.Comment
 	}
 
-	tx := database.DB.WithContext(c.Request.Context()).Begin()
-	tx.Model(&record).Updates(map[string]interface{}{
-		"score":            score,
-		"comment":          req.Comment,
-		"reviewed_at":      now,
-		"original_score":   originalScore,
-		"original_comment": originalComment,
-	})
-	tx.Commit()
+	if err := database.DB.WithContext(c.Request.Context()).Model(&record).Updates(updates).Error; err != nil {
+		utils.InternalServerError(c, "修改评分失败", err)
+		return
+	}
 
 	clearReviewProgressCache(c.Request.Context(), record.CompID)
 	clearReviewResultCache(c.Request.Context(), record.CompID)
@@ -1559,22 +1132,25 @@ func UpdateReview(c *gin.Context) {
 // ========== 辅助函数 ==========
 
 // updateTaskStatus 更新 ReviewTask 状态
-func updateTaskStatus(tx *gorm.DB, taskID uint) {
+func updateTaskStatus(tx *gorm.DB, taskID uint) error {
 	var total, reviewed int64
-	tx.Model(&models.ReviewRecord{}).Where("task_id = ?", taskID).Count(&total)
-	tx.Model(&models.ReviewRecord{}).Where("task_id = ? AND status = 1", taskID).Count(&reviewed)
+	if err := tx.Model(&models.ReviewRecord{}).Where("task_id = ?", taskID).Count(&total).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&models.ReviewRecord{}).Where("task_id = ? AND status = 1", taskID).Count(&reviewed).Error; err != nil {
+		return err
+	}
 
 	newStatus := int8(2) // 评审中
 	if total > 0 && total == reviewed {
 		newStatus = 3 // 已完成
 		now := time.Now()
-		tx.Model(&models.ReviewTask{}).Where("id = ?", taskID).Updates(map[string]interface{}{
+		return tx.Model(&models.ReviewTask{}).Where("id = ?", taskID).Updates(map[string]interface{}{
 			"status":       newStatus,
 			"completed_at": now,
-		})
-	} else {
-		tx.Model(&models.ReviewTask{}).Where("id = ?", taskID).Update("status", newStatus)
+		}).Error
 	}
+	return tx.Model(&models.ReviewTask{}).Where("id = ?", taskID).Update("status", newStatus).Error
 }
 
 // ========== 缓存清理辅助函数 ==========

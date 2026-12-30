@@ -17,8 +17,9 @@ const RESULT = {
   review_end_time: '2026-06-01T00:00',
   all_reviewed: true,
   has_award: false,
+  award_hierarchy: ['特等奖', '一等奖', '二等奖'],
   list: [
-    { rank: 1, team_name: '结果项目甲', members: [{ name: '成员甲', student_id: '001' }], avg_score: 95.5, scores: [{ expert_name: '专家甲', score: 95 }] },
+    { rank: 1, team_name: '结果项目甲', members: ['成员甲'], track: '赛道甲', avg_score: 95.5, scores: [{ expert_name: '专家甲', score: 95 }] },
     { rank: 2, team_name: '结果项目乙', members: [], avg_score: 88.0, scores: [] },
   ],
 }
@@ -48,7 +49,7 @@ async function setup(page, opts = {}) {
       await route.fulfill({ json: { code: 200, message: 'success', data: {
         ...RESULT,
         all_reviewed: opts.allReviewed !== false,
-        has_award: !!opts.hasAward,
+        has_award: !!opts.hasAward || !!state.confirmed,
         review_end_time: opts.windowOpen ? '2099-01-01T00:00' : RESULT.review_end_time,
       } } })
       return
@@ -105,31 +106,45 @@ test('确认生成：窗口未结束警告', async ({ page }) => {
   await toast(page, '评审窗口尚未结束')
 })
 
-test('确认生成成功链路与 JSON 校验', async ({ page }) => {
+test('按配置分配作品名额，校验超额、跨年日期和发奖预览', async ({ page }) => {
   const state = await setup(page)
   await page.goto('/#/review/result/1')
   await page.getByRole('button', { name: '确认生成获奖' }).click()
-  const msgbox = page.locator('.el-message-box')
-  await expect(msgbox).toBeVisible()
-
-  // JSON 校验三分支：非法 JSON / 非数组 / 缺字段
-  const input = msgbox.locator('textarea')
-  await input.fill('not-json')
-  await msgbox.getByRole('button', { name: '确认生成' }).click()
-  await expect(msgbox).toContainText('JSON 格式不正确')
-
-  await input.fill('{"level":"一等奖"}')
-  await msgbox.getByRole('button', { name: '确认生成' }).click()
-  await expect(msgbox).toContainText('请输入 JSON 数组')
-
-  await input.fill('[{"level":"一等奖"}]')
-  await msgbox.getByRole('button', { name: '确认生成' }).click()
-  await expect(msgbox).toContainText('每项需包含 level 和 count')
-
-  // 合法 JSON → 确认
-  await input.fill('[{"level":"一等奖","count":1}]')
-  await msgbox.getByRole('button', { name: '确认生成' }).click()
-  await expect.poll(() => state.confirmed).toBeTruthy()
-  expect(state.confirmed).toMatchObject({ comp_id: 1, award_counts: [{ level: '一等奖', count: 1 }] })
+  const dialog = page.getByRole('dialog', { name: '确认生成获奖名单' })
+  const confirm = dialog.getByRole('button', { name: '确认生成', exact: true })
+  await expect(dialog).toContainText('至少分配一个获奖名额')
+  await expect(confirm).toBeDisabled()
+  await dialog.locator('.el-select').click()
+  await page.getByRole('option', { name: '国家级' }).click()
+  const date = dialog.getByPlaceholder('请选择获奖日期')
+  await date.fill('2025-12-23')
+  await date.press('Enter')
+  const slots = dialog.getByRole('spinbutton')
+  await expect(slots).toHaveCount(3)
+  await slots.nth(2).fill('2')
+  await slots.nth(2).blur()
+  await slots.nth(1).fill('1')
+  await slots.nth(1).blur()
+  await expect(dialog).toContainText('获奖名额超过已评审作品总数')
+  await expect(confirm).toBeDisabled()
+  await slots.nth(2).fill('1')
+  await slots.nth(2).blur()
+  const rows = dialog.locator('.el-table__body tr')
+  await expect(rows.nth(0)).toContainText('结果项目甲')
+  await expect(rows.nth(0)).toContainText('一等奖')
+  await expect(rows.nth(1)).toContainText('二等奖')
+  await confirm.click()
+  await expect.poll(() => state.confirmed).toEqual({
+    comp_id: 1, award_date: '2025-12-23', award_category: '国家级',
+    award_counts: [{ level: '特等奖', count: 0 }, { level: '一等奖', count: 1 }, { level: '二等奖', count: 1 }],
+  })
   await toast(page, '获奖名单已生成')
+  await expect(page.getByRole('button', { name: '确认生成获奖' })).toHaveCount(0)
+})
+
+test('作品缺评分时禁止确认', async ({ page }) => {
+  await setup(page, { allReviewed: false })
+  await page.goto('/#/review/result/1')
+  await expect(page.getByText(/还有作品未完成评审/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认生成获奖' })).toHaveCount(0)
 })

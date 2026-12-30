@@ -440,207 +440,74 @@ func expectReviewMemberSync(mock sqlmock.Sqlmock, id int) {
 
 func TestConfirmReviewResult_Success(t *testing.T) {
 	mock := setupReviewDBMock(t)
-	defer mock.ExpectationsWereMet()
-
-	pastEnd := time.Now().Add(-24 * time.Hour)
-
-	// 赛事配置
-	mock.ExpectQuery("SELECT \\* FROM `comp_details`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "review_end_time", "award_hierarchy"}).
-			AddRow(1, 1, pastEnd, "[\"一等奖\",\"二等奖\"]"))
-	// 未评审记录数 = 0
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `review_records`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	// 已存在获奖数 = 0
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	// 已完成评审记录（两条不同 reg，用于排名）
-	mock.ExpectQuery("SELECT \\* FROM `review_records`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "task_id", "reg_id", "expert_id", "comp_id", "score", "status"}).
-			AddRow(1, 1, 100, 10, 1, 95.0, 1).
-			AddRow(2, 1, 200, 10, 1, 88.5, 1))
-	// 作品信息
-	mock.ExpectQuery("SELECT \\* FROM `registers`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "update_time"}).
-			AddRow(100, 1, time.Now()).
-			AddRow(200, 1, time.Now()))
-	// comp_level
-	mock.ExpectQuery("SELECT `comp_level` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"comp_level"}).AddRow("校级"))
-	mock.ExpectBegin()
-	mock.ExpectExec("INSERT INTO `awards`").
-		WillReturnResult(sqlmock.NewResult(1, 1))
-	expectReviewMemberSync(mock, 1)
-	mock.ExpectExec("INSERT INTO `awards`").
-		WillReturnResult(sqlmock.NewResult(2, 1))
-	expectReviewMemberSync(mock, 2)
-	mock.ExpectCommit()
-
-	body := map[string]interface{}{
-		"comp_id": 1,
-		"award_counts": []map[string]interface{}{
-			{"level": "一等奖", "count": 1},
-			{"level": "二等奖", "count": 1},
-		},
+	expectReviewReady(mock, true)
+	expectReviewWorks(mock, scoredWork{100, "甲", time.Now(), 95.0, 95.0}, scoredWork{200, "乙", time.Now(), 88.5, 88.5})
+	mock.ExpectQuery("SELECT .* FROM `users`").WillReturnRows(sqlmock.NewRows([]string{"id", "username"}).AddRow(100, "100").AddRow(200, "200"))
+	for i := range 2 {
+		mock.ExpectExec("INSERT INTO `awards`").WillReturnResult(sqlmock.NewResult(int64(i+1), 1))
+		mock.ExpectExec("INSERT INTO `award_members`").WillReturnResult(sqlmock.NewResult(int64(i+1), 1))
 	}
+	mock.ExpectCommit()
+	body := reviewConfirmation(1)
+	body["award_counts"] = []gin.H{{"level": "二等奖", "count": 1}, {"level": "一等奖", "count": 1}}
 	_, w, c := buildReviewPOSTJSON(body)
-	c.Set("role_code", "school_admin")
-	c.Set("user_id", uint(1))
 	ConfirmReviewResult(c)
-
+	assert.NoError(t, mock.ExpectationsWereMet())
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "获奖名单已生成")
-	assert.Contains(t, w.Body.String(), "\"total_awards\":2")
+	assert.Contains(t, w.Body.String(), `"total_awards":2`)
 }
 
-// 名额多于作品数：自动缩减，只生成实际作品数
 func TestConfirmReviewResult_AwardCountsExceedWorks(t *testing.T) {
 	mock := setupReviewDBMock(t)
-
-	pastEnd := time.Now().Add(-24 * time.Hour)
-
-	mock.ExpectQuery("SELECT \\* FROM `comp_details`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "review_end_time", "award_hierarchy"}).
-			AddRow(1, 1, pastEnd, "[\"一等奖\",\"二等奖\"]"))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `review_records`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	// 只有一件作品
-	mock.ExpectQuery("SELECT \\* FROM `review_records`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "task_id", "reg_id", "expert_id", "comp_id", "score", "status"}).
-			AddRow(1, 1, 100, 10, 1, 95.0, 1))
-	mock.ExpectQuery("SELECT \\* FROM `registers`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "update_time"}).
-			AddRow(100, 1, time.Now()))
-	mock.ExpectQuery("SELECT `comp_level` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"comp_level"}).AddRow("校级"))
-	mock.ExpectBegin()
-	mock.ExpectExec("INSERT INTO `awards`").
-		WillReturnResult(sqlmock.NewResult(1, 1))
-	expectReviewMemberSync(mock, 1)
-	mock.ExpectCommit()
-
-	body := map[string]interface{}{
-		"comp_id": 1,
-		"award_counts": []map[string]interface{}{
-			{"level": "一等奖", "count": 1},
-			{"level": "二等奖", "count": 3},
-		},
-	}
-	_, w, c := buildReviewPOSTJSON(body)
-	c.Set("role_code", "school_admin")
-	c.Set("user_id", uint(1))
+	expectReviewReady(mock, true)
+	expectReviewWorks(mock, scoredWork{100, "甲", time.Now(), 95.0, 95.0})
+	mock.ExpectRollback()
+	_, w, c := buildReviewPOSTJSON(reviewConfirmation(3))
 	ConfirmReviewResult(c)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	// 名额从 3 缩减到 0，只生成 1 条
-	assert.Contains(t, w.Body.String(), "\"total_awards\":1")
-
+	assert.NoError(t, mock.ExpectationsWereMet())
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "超过已评审作品总数")
 }
 
-// 无已完成评审记录：不生成任何获奖
 func TestConfirmReviewResult_NoReviewedRecords(t *testing.T) {
 	mock := setupReviewDBMock(t)
-	defer mock.ExpectationsWereMet()
-
-	pastEnd := time.Now().Add(-24 * time.Hour)
-
-	mock.ExpectQuery("SELECT \\* FROM `comp_details`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "review_end_time", "award_hierarchy"}).
-			AddRow(1, 1, pastEnd, "[\"一等奖\"]"))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `review_records`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	// 没有任何已完成记录
-	mock.ExpectQuery("SELECT \\* FROM `review_records`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "task_id", "reg_id", "expert_id", "comp_id", "score", "status"}))
-	mock.ExpectQuery("SELECT \\* FROM `registers`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "update_time"}))
-	mock.ExpectQuery("SELECT `comp_level` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"comp_level"}).AddRow("校级"))
-	mock.ExpectBegin()
-	mock.ExpectCommit()
-
-	body := map[string]interface{}{
-		"comp_id": 1,
-		"award_counts": []map[string]interface{}{
-			{"level": "一等奖", "count": 1},
-		},
-	}
-	_, w, c := buildReviewPOSTJSON(body)
-	c.Set("role_code", "school_admin")
-	c.Set("user_id", uint(1))
+	expectReviewReady(mock, true)
+	expectReviewWorks(mock)
+	mock.ExpectRollback()
+	_, w, c := buildReviewPOSTJSON(reviewConfirmation(1))
 	ConfirmReviewResult(c)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), "\"total_awards\":0")
+	assert.NoError(t, mock.ExpectationsWereMet())
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "没有可发奖作品")
 }
 
-// 鍒涘缓鑾峰璁板綍澶辫触 鈫?500
 func TestConfirmReviewResult_CreateAwardFails(t *testing.T) {
 	mock := setupReviewDBMock(t)
-	defer mock.ExpectationsWereMet()
-
-	pastEnd := time.Now().Add(-24 * time.Hour)
-
-	mock.ExpectQuery("SELECT \\* FROM `comp_details`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "review_end_time", "award_hierarchy"}).
-			AddRow(1, 1, pastEnd, "[\"涓€绛夊\"]"))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `review_records`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery("SELECT count\\(\\*\\) FROM `awards`").
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery("SELECT \\* FROM `review_records`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "task_id", "reg_id", "expert_id", "comp_id", "score", "status"}).
-			AddRow(1, 1, 100, 10, 1, 95.0, 1))
-	mock.ExpectQuery("SELECT \\* FROM `registers`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "comp_id", "update_time"}).
-			AddRow(100, 1, time.Now()))
-	mock.ExpectQuery("SELECT `comp_level` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"comp_level"}).AddRow("鏍＄骇"))
-	mock.ExpectBegin()
-	mock.ExpectExec("INSERT INTO `awards`").
-		WillReturnError(fmt.Errorf("insert failed"))
+	expectReviewReady(mock, true)
+	expectReviewWorks(mock, scoredWork{100, "甲", time.Now(), 95.0, 95.0})
+	mock.ExpectQuery("SELECT .* FROM `users`").WillReturnRows(sqlmock.NewRows([]string{"id", "username"}).AddRow(100, "100"))
+	mock.ExpectExec("INSERT INTO `awards`").WillReturnError(fmt.Errorf("create failed"))
 	mock.ExpectRollback()
-
-	body := map[string]interface{}{
-		"comp_id": 1,
-		"award_counts": []map[string]interface{}{
-			{"level": "涓€绛夊", "count": 1},
-		},
-	}
-	_, w, c := buildReviewPOSTJSON(body)
-	c.Set("role_code", "school_admin")
-	c.Set("user_id", uint(1))
+	_, w, c := buildReviewPOSTJSON(reviewConfirmation(1))
 	ConfirmReviewResult(c)
-
+	assert.NoError(t, mock.ExpectationsWereMet())
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "服务器内部错误")
 }
 
-// 院级管理员越权访问他院赛事
 func TestConfirmReviewResult_CollegeAdminForbidden(t *testing.T) {
 	mock := setupReviewDBMock(t)
-	defer mock.ExpectationsWereMet()
-
-	mock.ExpectQuery("SELECT `id`,`manager_id`,`manager_ids`,`college_id` FROM `comp_directories`").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "manager_id", "manager_ids", "college_id"}))
-
-	body := map[string]interface{}{
-		"comp_id": 1,
-		"award_counts": []map[string]interface{}{
-			{"level": "一等奖", "count": 1},
-		},
-	}
-	_, w, c := buildReviewPOSTJSON(body)
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `comp_directories`.*comp_directories.college_id.*FOR UPDATE").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectRollback()
+	_, w, c := buildReviewPOSTJSON(reviewConfirmation(1))
 	c.Set("role_code", "college_admin")
 	managedCollegeID := uint(3)
 	c.Set("managed_college_id", &managedCollegeID)
 	c.Set("user_id", uint(5))
 	ConfirmReviewResult(c)
-
+	assert.NoError(t, mock.ExpectationsWereMet())
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Contains(t, w.Body.String(), "无权访问该赛事")
 }
