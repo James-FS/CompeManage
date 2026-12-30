@@ -52,8 +52,8 @@ func GetRegList(c *gin.Context) {
 
 	query := database.DB.WithContext(c.Request.Context()).Model(&models.Register{}).
 		Where("registers.supplement_time IS NULL").
-		Joins("LEFT JOIN comp_directories ON comp_directories.id = registers.comp_id").
-		Joins("LEFT JOIN comp_details ON comp_details.comp_id = registers.comp_id").
+		Joins("JOIN comp_directories ON comp_directories.id = registers.comp_id AND comp_directories.delete_time IS NULL").
+		Joins("LEFT JOIN comp_details ON comp_details.comp_id = registers.comp_id AND comp_details.delete_time IS NULL").
 		Preload("Competition").
 		Preload("Competition.Detail").
 		Preload("Leader").
@@ -165,9 +165,6 @@ func GetRegList(c *gin.Context) {
 			Status: func() int8 {
 				if item.Status == 0 && item.Competition.Detail.NeedRegAudit == 0 {
 					return 1
-				}
-				if item.Status == 3 && item.Competition.Detail.NeedRegAudit == 0 {
-					return 4
 				}
 				return item.Status
 			}(),

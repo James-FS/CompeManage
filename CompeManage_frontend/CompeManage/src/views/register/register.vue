@@ -1,20 +1,19 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { Search, ArrowRight, Calendar, User, Bell, Refresh } from '@element-plus/icons-vue'
+import { Search, ArrowRight, Calendar, User, Refresh } from '@element-plus/icons-vue'
 import { ElPagination, ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { api } from '@/api'
 import { formatTimeRange } from '@/utils/format'
 import {
-  COMP_CATEGORIES,
   getParticipantType,
-  getStatusConfig,
   getTimeState,
 } from '@/utils/competition'
 
 const router = useRouter()
 const compList = ref([])
 const loading = ref(false)
+let listRequest = 0
 
 const queryParams = ref({
   page: 1,
@@ -33,9 +32,11 @@ function NavigateToRegister(compID) {
 }
 
 async function fetchCompList() {
+  const request = ++listRequest
   loading.value = true
   try {
     const response = await api.getCompetitionList(queryParams.value)
+    if (request !== listRequest) return
     if (response.code == 200) {
       compList.value = response.data.list.map((item) => {
         const detail = item.detail || {}
@@ -54,9 +55,12 @@ async function fetchCompList() {
       total.value = response.data.total
     }
   } catch (error) {
+    if (request !== listRequest) return
+    compList.value = []
+    total.value = 0
     ElMessage.error(error.message || '获取竞赛列表失败')
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -97,10 +101,10 @@ onMounted(() => {
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="queryParams.status" placeholder="全部状态" clearable style="width: 130px" @change="applyFilters">
-            <el-option label="未开始" value="upcoming" />
+          <el-select v-model="queryParams.status" placeholder="全部报名状态" clearable style="width: 130px" @change="applyFilters">
+            <el-option label="筹备中" value="upcoming" />
             <el-option label="报名中" value="ongoing" />
-            <el-option label="已结束" value="ended" />
+            <el-option label="报名截止" value="ended" />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -111,7 +115,7 @@ onMounted(() => {
     </div>
 
     <div v-loading="loading" class="comp-list">
-      <el-empty v-if="!loading && compList.length === 0" description="暂无可报名的赛事" />
+      <el-empty v-if="!loading && compList.length === 0" description="暂无符合条件的赛事" />
       <div class="comp-item" v-for="item in compList" :key="item.id">
         <div class="comp-info">
           <div class="name-row">
@@ -175,7 +179,7 @@ onMounted(() => {
         layout="total, sizes, prev, pager, next, jumper"
         :page-sizes="[10, 20, 50]"
         @current-change="fetchCompList"
-        @size-change="fetchCompList"
+        @size-change="applyFilters"
       />
     </div>
   </div>

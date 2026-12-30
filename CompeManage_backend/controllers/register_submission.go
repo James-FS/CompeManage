@@ -319,7 +319,7 @@ func GetMyRegStatus(c *gin.Context) {
 		return
 	}
 
-	if reg.Status == 0 && reg.Competition.Detail.NeedRegAudit == 0 {
+	if reg.SupplementTime == nil && reg.Status == 0 && reg.Competition.Detail.NeedRegAudit == 0 {
 		reg.Status = 1
 		if result := database.DB.WithContext(c.Request.Context()).Model(&models.Register{}).Where("id = ?", reg.ID).Update("status", 1); result.Error == nil && result.RowsAffected > 0 {
 			invalidateDashboard(c.Request.Context())
@@ -663,11 +663,8 @@ func GetMyRegList(c *gin.Context) {
 			"comp_id":   r.CompID,
 			"comp_name": compName,
 			"status": func() int8 {
-				if r.Status == 0 && r.Competition.Detail.NeedRegAudit == 0 {
+				if r.SupplementTime == nil && r.Status == 0 && r.Competition.Detail.NeedRegAudit == 0 {
 					return 1
-				}
-				if r.Status == 3 && r.Competition.Detail.NeedRegAudit == 0 {
-					return 4
 				}
 				return r.Status
 			}(),

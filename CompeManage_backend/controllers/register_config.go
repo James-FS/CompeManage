@@ -62,6 +62,10 @@ func SaveRegConfig(c *gin.Context) {
 		utils.BadRequest(c, "作品提交时间必须同时填写开始和结束")
 		return
 	}
+	if !isValidTime(*req.RegStartTime) || !isValidTime(*req.RegEndTime) || req.RegEndTime.Before(*req.RegStartTime) {
+		utils.BadRequest(c, "请填写有效的报名起止时间")
+		return
+	}
 
 	scope, ok := requireUserAccessScope(c)
 	if !ok {
@@ -196,12 +200,20 @@ func SaveRegConfig(c *gin.Context) {
 
 	if detail.NeedRegAudit == 0 {
 		if err := database.DB.WithContext(c.Request.Context()).Model(&models.Register{}).
-			Where("comp_id = ? AND status IN ?", req.CompID, []int{0, 3}).
-			Update("status", gorm.Expr("CASE WHEN status = 3 THEN 4 ELSE 1 END")).Error; err != nil {
+			Where("comp_id = ? AND supplement_time IS NULL AND status = 0", req.CompID).
+			Update("status", 1).Error; err != nil {
 			utils.InternalServerError(c, "更新报名审核状态失败", err)
 			return
 		}
 	}
+
+	if err := database.DB.WithContext(c.Request.Context()).Model(&models.CompDirectory{}).
+		Where("id = ?", req.CompID).
+		Update("status", utils.CompetitionStatusAt(detail, time.Now())).Error; err != nil {
+		utils.InternalServerError(c, "更新赛事状态失败", err)
+		return
+	}
+	invalidateDashboard(c.Request.Context())
 
 	// 同步评审专家
 	if detail.NeedReview == 1 || req.ForceCloseReview {
@@ -212,22 +224,6 @@ func SaveRegConfig(c *gin.Context) {
 			utils.SuccessWithMessage(c, "报名设置保存成功，但有警告："+strings.Join(warnings, "；"), detail)
 			return
 		}
-	}
-
-	now := time.Now()
-	newStatus := 0
-	if !detail.RegStartTime.After(now) {
-		newStatus = 1
-	}
-	if detail.CompEndTime.Before(now) {
-		newStatus = 2
-	}
-
-	if err := database.DB.WithContext(c.Request.Context()).Model(&models.CompDirectory{}).
-		Where("id = ?", req.CompID).
-		Update("status", newStatus).Error; err != nil {
-		utils.InternalServerError(c, "更新赛事状态失败", err)
-		return
 	}
 
 	clearReviewCompListCache(c.Request.Context())

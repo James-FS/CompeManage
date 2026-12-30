@@ -30,13 +30,14 @@ let greetingTimer = null
 
 const notices = ref([])
 
-const upcomingEvents = ref([])
+const deadlines = ref([])
+const currentTime = ref(Date.now())
 const visibleEventCount = ref(5)
 const eventStackRef = ref(null)
 
 const bannerCounts = reactive({
-  regOpen: 0,
-  ongoing: 0,
+  regOpen: null,
+  ongoing: null,
   todo: 0
 })
 
@@ -60,12 +61,23 @@ const quickFunctions = computed(() => {
 
 const bannerStats = computed(() => {
   return [
-    { label: '报名中赛事', value: String(bannerCounts.regOpen), icon: Promotion },
-    { label: '进行中赛事', value: String(bannerCounts.ongoing), icon: Trophy },
-    { label: '我的待办', value: String(bannerCounts.todo), icon: Bell },
+    { label: '报名中赛事', value: String(bannerCounts.regOpen ?? '—'), icon: Promotion },
+    { label: '进行中赛事', value: String(bannerCounts.ongoing ?? '—'), icon: Trophy },
+    { label: role.value === 'school_admin' ? '赛事申报待审' : '我的待办', value: String(bannerCounts.todo), icon: Bell },
   ]
 })
 
+const upcomingEvents = computed(() => deadlines.value.flatMap(item => {
+  const endTime = new Date(item.reg_end_time).getTime()
+  if (endTime < currentTime.value) return []
+  return [{
+    id: item.id,
+    title: `${item.comp_name} - 报名截止`,
+    date: item.reg_end_time.split('T')[0],
+    daysLeft: Math.ceil((endTime - currentTime.value) / (24 * 60 * 60 * 1000)),
+    color: '#E6A23C',
+  }]
+}))
 const displayedUpcomingEvents = computed(() => {
   return upcomingEvents.value.slice(0, visibleEventCount.value)
 })
@@ -77,15 +89,6 @@ const formatNoticeDate = (dateStr) => {
   const month = `${date.getMonth() + 1}`.padStart(2, '0')
   const day = `${date.getDate()}`.padStart(2, '0')
   return `${month}-${day}`
-}
-
-const calcDaysLeft = (dateStr) => {
-  if (!dateStr) return null
-  const date = new Date(dateStr)
-  if (Number.isNaN(date.getTime())) return null
-  const now = new Date()
-  const diff = date.getTime() - now.getTime()
-  return Math.ceil(diff / (24 * 60 * 60 * 1000))
 }
 
 const loadNotices = async () => {
@@ -117,26 +120,15 @@ const goNoticeDetail = (item) => {
   })
 }
 
-const loadBannerCounts = async (competitions) => {
-  const [regRes, allRes] = await Promise.all([
-    api.getCompetitionList({ page: 1, page_size: 1, status: 'ongoing' }),
-    competitions
-  ])
+const loadCompetitionStats = async () => {
+  const { data } = await api.getHomeCompetitionStats()
+  currentTime.value = Date.now()
+  bannerCounts.regOpen = data.registration_open
+  bannerCounts.ongoing = data.ongoing
+  deadlines.value = data.deadlines
+}
 
-  bannerCounts.regOpen = regRes?.data?.total || 0
-
-  const list = allRes?.data?.list || []
-  const now = new Date().getTime()
-  let ongoingCount = 0
-  list.forEach((item) => {
-    const start = item?.detail?.comp_start_time ? new Date(item.detail.comp_start_time).getTime() : null
-    const end = item?.detail?.comp_end_time ? new Date(item.detail.comp_end_time).getTime() : null
-    if (start && end && now >= start && now <= end) {
-      ongoingCount += 1
-    }
-  })
-  bannerCounts.ongoing = ongoingCount
-
+const loadTodoCount = async () => {
   if (role.value === 'school_admin') {
     const pendingRes = await api.getPendingDeclares({ page: 1, page_size: 1 })
     bannerCounts.todo = pendingRes?.data?.total || 0
@@ -151,26 +143,6 @@ const loadBannerCounts = async (competitions) => {
       bannerCounts.todo = 0
     }
   }
-}
-
-const loadUpcomingEvents = async (competitions) => {
-  const res = await competitions
-  const list = res?.data?.list || []
-  const events = list.map((item) => {
-    const endTime = item?.detail?.reg_end_time || item?.detail?.submit_end_time || ''
-    const daysLeft = calcDaysLeft(endTime)
-    return {
-      id: item.id,
-      title: `${item.comp_name} - 报名截止`,
-      date: endTime ? endTime.split('T')[0] : '',
-      daysLeft,
-      color: '#E6A23C'
-    }
-  }).filter(ev => ev.daysLeft !== null && ev.daysLeft >= 0)
-    .sort((a, b) => a.daysLeft - b.daysLeft)
-    .slice(0, 5)
-
-  upcomingEvents.value = events
 }
 
 const updateEventVisibleCount = async () => {
@@ -203,11 +175,10 @@ const updateEventVisibleCount = async () => {
 }
 
 const initHomeData = async () => {
-  const competitions = api.getCompetitionList({ page: 1, page_size: 100 })
-  await Promise.all([
+  await Promise.allSettled([
     loadNotices(),
-    loadBannerCounts(competitions),
-    loadUpcomingEvents(competitions)
+    loadTodoCount(),
+    loadCompetitionStats()
   ])
 }
 
@@ -220,6 +191,7 @@ watch(upcomingEvents, () => {
 onMounted(async () => {
   greetingTimer = window.setInterval(() => {
     greeting.value = getTimeGreeting()
+    currentTime.value = Date.now()
   }, 60 * 1000)
 
   await initHomeData()

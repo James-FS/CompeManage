@@ -110,6 +110,9 @@ func SetupRoutes(r *gin.Engine) {
 		comp.GET("/list",
 			middleware.RequirePermission("comp:list"),
 			controllers.GetCompetitionList)
+		comp.GET("/home-stats",
+			middleware.RequirePermission("comp:list"),
+			controllers.GetHomeCompetitionStats)
 		comp.GET("/export",
 			middleware.RequirePermission("comp:list"),
 			controllers.ExportCompetitionDirectory)

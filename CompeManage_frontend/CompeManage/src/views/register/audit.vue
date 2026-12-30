@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, reactive, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Search, Refresh, CircleCheck, CircleClose, Message, Iphone } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElPagination } from 'element-plus'
 import api from '@/api/index.js'
@@ -9,6 +9,7 @@ import { getRegistrationAuditStatus } from '@/utils/registrationAuditStatus'
 
 const total = ref(0)
 const router = useRouter()
+const route = useRoute()
 const regList = ref([])
 
 // ---  筛选与重置 ---
@@ -16,7 +17,7 @@ const queryForm = reactive({
   page: 1,
   pageSize: 10,
   keyword: '',
-  status: '',
+  status: route.query.status === '0' ? 0 : '',
   comp_name: '',
   email: '',
   phone: '',

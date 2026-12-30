@@ -139,7 +139,7 @@ func GetCompetitionList(c *gin.Context) {
 	ctx := c.Request.Context()
 	role := models.AccessRole(c.GetString("role_code"))
 	var cache middleware.CacheRead
-	if role != "school_admin" && role != "college_admin" && role != "competition_manager" {
+	if !req.IsReg && role != "school_admin" && role != "college_admin" && role != "competition_manager" {
 		identity := "public"
 		if req.IsMy {
 			identity = competitionCacheIdentity(c)
@@ -201,6 +201,40 @@ func GetCompetitionList(c *gin.Context) {
 	utils.Success(c, responseData)
 }
 
+func GetHomeCompetitionStats(c *gin.Context) {
+	base, ok := competitionDirectoryQuery(c, CompListReq{})
+	if !ok {
+		return
+	}
+	now := time.Now()
+	registration := base.Session(&gorm.Session{}).
+		Joins("JOIN comp_details ON comp_details.comp_id = comp_directories.id AND comp_details.delete_time IS NULL").
+		Where(utils.RegistrationWindowOpen, now, now)
+	var open, ongoing int64
+	if err := registration.Session(&gorm.Session{}).Count(&open).Error; err != nil {
+		utils.InternalServerError(c, "查询报名中赛事失败", err)
+		return
+	}
+	if err := base.Session(&gorm.Session{}).Where("EXISTS (?)", base.Session(&gorm.Session{NewDB: true}).Model(&models.CompDetail{}).
+		Select("1").Where("comp_details.comp_id = comp_directories.id").Where(utils.CompetitionWindowOngoing, now, now)).
+		Count(&ongoing).Error; err != nil {
+		utils.InternalServerError(c, "查询进行中赛事失败", err)
+		return
+	}
+	type deadline struct {
+		ID         uint      `json:"id"`
+		CompName   string    `json:"comp_name"`
+		RegEndTime time.Time `json:"reg_end_time"`
+	}
+	deadlines := []deadline{}
+	if err := registration.Select("comp_directories.id, comp_directories.comp_name, comp_details.reg_end_time").
+		Order("comp_details.reg_end_time ASC, comp_directories.id ASC").Limit(5).Scan(&deadlines).Error; err != nil {
+		utils.InternalServerError(c, "查询报名截止提醒失败", err)
+		return
+	}
+	utils.Success(c, gin.H{"registration_open": open, "ongoing": ongoing, "deadlines": deadlines})
+}
+
 func competitionDirectoryQuery(c *gin.Context, req CompListReq) (*gorm.DB, bool) {
 	query := database.DB.WithContext(c.Request.Context()).Model(&models.CompDirectory{})
 
@@ -213,7 +247,7 @@ func competitionDirectoryQuery(c *gin.Context, req CompListReq) (*gorm.DB, bool)
 			AND manager_filter.realname LIKE ? AND `+competitionManagerMatch("comp_directories", "manager_filter.id")+")", "%"+req.Manager+"%")
 	}
 
-	if req.Status != "" && req.Status != "all" {
+	if !(req.IsReg && !req.IsMy) && req.Status != "" && req.Status != "all" {
 		switch req.Status {
 		case "upcoming", "未开始":
 			query = query.Where("status = 0")
@@ -251,9 +285,18 @@ func competitionDirectoryQuery(c *gin.Context, req CompListReq) (*gorm.DB, bool)
 	}
 
 	if req.IsReg && !req.IsMy {
-		query = query.Where("EXISTS (SELECT 1 FROM " +
-			"comp_details WHERE comp_details.comp_id = comp_directories.id " +
-			"AND YEAR(comp_details.reg_start_time) > 1970 AND YEAR(comp_details.reg_end_time) > 1970)")
+		detail := query.Session(&gorm.Session{NewDB: true}).Model(&models.CompDetail{}).
+			Select("1").Where("comp_details.comp_id = comp_directories.id").Where(utils.RegistrationWindowConfigured)
+		now := time.Now()
+		switch req.Status {
+		case "upcoming", "未开始":
+			detail = detail.Where("reg_start_time > ?", now)
+		case "ongoing", "进行中":
+			detail = detail.Where("reg_start_time <= ? AND reg_end_time >= ?", now, now)
+		case "ended", "已结束":
+			detail = detail.Where("reg_end_time < ?", now)
+		}
+		query = query.Where("EXISTS (?)", detail)
 	}
 
 	return query, true

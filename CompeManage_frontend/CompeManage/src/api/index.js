@@ -46,6 +46,7 @@ export const api = {
     return [...new Set(units.map(unit => unit.name).filter(Boolean))]
   },
   getCompetitionList: (params) => get('/api/comp/list', params),
+  getHomeCompetitionStats: () => get('/api/comp/home-stats'),
   exportCompetitionDirectory: (params) => get('/api/comp/export', params, {
     responseType: 'blob',
     timeout: 240000,

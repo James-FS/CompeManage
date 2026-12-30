@@ -92,7 +92,7 @@ const handleAction = (item, state) => {
 
 async function fetchMyList() {
   try {
-    const response = await api.getMyReg()
+    const response = await api.getMyReg({ registration_only: true })
     if (response.code == 200) {
       myList.value = response.data.list||[]
       total.value = response.data.total

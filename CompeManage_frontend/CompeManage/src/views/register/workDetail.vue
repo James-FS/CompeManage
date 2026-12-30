@@ -40,7 +40,7 @@ async function initData() {
   loading.value = true
   loadIssue.value = null
   try {
-    const res = await api.getMyReg({ id: regID }, { handleErrorLocally: true })
+    const res = await api.getMyReg({ id: regID, registration_only: true }, { handleErrorLocally: true })
     if (res.code === 200 && res.data.list && res.data.list.length > 0) {
       const data = res.data.list[0] // 取第一条
       compName.value = data.comp_name

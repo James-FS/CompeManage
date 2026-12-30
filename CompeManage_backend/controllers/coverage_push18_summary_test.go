@@ -143,7 +143,7 @@ func TestSaveRegConfig_RegistersUpdateError(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `registers` SET `status`=CASE WHEN status = 3 THEN 4 ELSE 1 END").
+	mock.ExpectExec("UPDATE `registers` SET `status`=.*supplement_time IS NULL AND status = 0").
 		WillReturnError(fmt.Errorf("db error"))
 	mock.ExpectRollback()
 
@@ -173,6 +173,9 @@ func TestSaveRegConfig_ReviewWarning(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE `comp_details` SET `need_reg_audit`").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE `comp_directories` SET `status`").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	// syncReviewTasks：已有任务（status=1）不在新名单 → 警告
 	mock.ExpectQuery("SELECT \\* FROM `review_tasks`").

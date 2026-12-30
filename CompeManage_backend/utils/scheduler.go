@@ -9,6 +9,22 @@ import (
 	"time"
 )
 
+const RegistrationWindowConfigured = "YEAR(reg_start_time) > 1970 AND YEAR(reg_end_time) > 1970 AND reg_start_time <= reg_end_time"
+const RegistrationWindowOpen = RegistrationWindowConfigured + " AND reg_start_time <= ? AND reg_end_time >= ?"
+
+const CompetitionWindowConfigured = "YEAR(comp_start_time) > 1970 AND YEAR(comp_end_time) > 1970 AND comp_start_time <= comp_end_time"
+const CompetitionWindowOngoing = CompetitionWindowConfigured + " AND comp_start_time <= ? AND comp_end_time >= ?"
+
+func CompetitionStatusAt(detail models.CompDetail, now time.Time) int8 {
+	if detail.CompStartTime.Year() <= 1970 || detail.CompEndTime.Year() <= 1970 || now.Before(detail.CompStartTime) {
+		return 0
+	}
+	if now.After(detail.CompEndTime) {
+		return 2
+	}
+	return 1
+}
+
 func StartCompStatusScheduler(interval time.Duration, onChange ...func(context.Context)) (stop func()) {
 	stopCh := make(chan struct{})
 	done := make(chan struct{})
@@ -51,10 +67,10 @@ func updateExpiredComps(onChange ...func(context.Context)) {
 	}()
 	now := time.Now()
 
-	// 1) 未开始 -> 进行中：报名开始后自动进入进行中。
+	// 1) 未开始 -> 进行中：使用保存时确定的完整赛事时段。
 	var startedIDs []uint
 	err := db.Model(&models.CompDetail{}).
-		Where("reg_start_time <= ?", now).
+		Where(CompetitionWindowOngoing, now, now).
 		Pluck("comp_id", &startedIDs).Error
 	if err != nil {
 		log.Printf("[Scheduler] 查询可开始竞赛失败: %v", err)
@@ -76,10 +92,10 @@ func updateExpiredComps(onChange ...func(context.Context)) {
 		}
 	}
 
-	// 2) 进行中 -> 已结束：报名与作品提交都过期后自动结束。
+	// 2) 赛事时段已过期，包括两次调度之间已经开始并结束的赛事。
 	var expiredIDs []uint
 	err = db.Model(&models.CompDetail{}).
-		Where("GREATEST(reg_end_time, submit_end_time) < ?", now).
+		Where(CompetitionWindowConfigured+" AND comp_end_time < ?", now).
 		Pluck("comp_id", &expiredIDs).Error
 	if err != nil {
 		log.Printf("[Scheduler] 查询过期竞赛失败: %v", err)
@@ -88,7 +104,7 @@ func updateExpiredComps(onChange ...func(context.Context)) {
 
 	if len(expiredIDs) > 0 {
 		endResult := db.Model(&models.CompDirectory{}).
-			Where("id IN ? AND status = 1", expiredIDs).
+			Where("id IN ? AND status IN (0, 1)", expiredIDs).
 			Update("status", 2)
 
 		if endResult.Error != nil {

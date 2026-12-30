@@ -53,7 +53,7 @@ describe('getTimeState', () => {
     vi.setSystemTime(new Date('2026-04-01T00:00:00'))
     const st = getTimeState('2026-02-01', '2026-03-01')
     expect(st.label).toBe('报名截止')
-    expect(st.tagText).toBe('已结束')
+    expect(st.tagText).toBe('报名截止')
   })
 
   it('进行中且剩余>3天 -> 报名中', () => {

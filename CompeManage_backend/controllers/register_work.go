@@ -275,6 +275,11 @@ func SubmitWork(c *gin.Context) {
 		return
 	}
 
+	if reg.SupplementTime != nil {
+		utils.ErrorWithType(c, http.StatusBadRequest, "work_registration_unapproved", "提交作品需要已通过的普通报名")
+		return
+	}
+
 	if reg.Status == 0 && reg.Competition.Detail.NeedRegAudit == 0 {
 		reg.Status = 1
 		// 裸模型更新，避免 GORM 将 Preload 的 Competition/Detail 关联一起 Upsert 回写

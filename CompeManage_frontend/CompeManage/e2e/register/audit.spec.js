@@ -77,8 +77,7 @@ async function createCompetitionWithName(page, compName) {
 
   await selectManager(page)
 
-  const yearInput = page.getByRole('textbox', { name: '所属年份' })
-  await yearInput.fill('2026')
+  await expect(page.locator('.el-form-item:visible').filter({ hasText: '所属年份' })).toContainText(`${new Date().getFullYear()}年`)
 
   const createRespPromise = page.waitForResponse(
     (resp) => resp.url().includes('/api/comp/create') && resp.request().method() === 'POST',
@@ -182,17 +181,14 @@ async function setupTestData(browser) {
   // 2. 保存报名配置
   await saveRegConfig(page, adminToken, cId)
 
-  // 3. 学生登录并提交报名
-  await page.evaluate(() => {
-    localStorage.removeItem('token')
-    localStorage.removeItem('userInfo')
-  })
-  await login(page, STUDENT_USER)
-
-  const studentToken = await getAuthToken(page)
-  await submitRegistrationViaApi(page, studentToken, cId)
-
   await page.close()
+  // 3. 使用独立会话登录学生，避免管理端登录状态影响报名。
+  const studentPage = await browser.newPage()
+  await login(studentPage, STUDENT_USER)
+  const studentToken = await getAuthToken(studentPage)
+  const result = await submitRegistrationViaApi(studentPage, studentToken, cId)
+  await studentPage.close()
+  expect(result.code, result.message).toBe(200)
   return { compId: cId, teamName: teamName }
 }
 
@@ -225,7 +221,7 @@ test.describe('报名审核 E2E 测试', () => {
     await expect(regRow).toBeVisible({ timeout: 10000 })
 
     // 验证初始状态为"待审核"
-    await expect(regRow.locator('.status-0')).toBeVisible()
+    await expect(regRow.locator('.status-dot-wrapper')).toHaveText('待审核')
 
     // ============================================================
     // 第二部分：筛选功能
@@ -262,7 +258,7 @@ test.describe('报名审核 E2E 测试', () => {
     await targetRow.locator('button:has-text("通过")').click()
 
     // 确认弹窗
-    const confirmDialog = page.locator('.el-message-box').filter({ hasText: '确认直接通过' })
+    const confirmDialog = page.getByRole('dialog', { name: '快捷审核' })
     await expect(confirmDialog).toBeVisible({ timeout: 5000 })
     await confirmDialog.locator('button:has-text("确定通过")').click()
 
@@ -277,7 +273,7 @@ test.describe('报名审核 E2E 测试', () => {
 
     // 验证状态变更为"已通过"
     const updatedRow = page.locator('.el-table__body tr').filter({ hasText: COMP_NAME }).first()
-    await expect(updatedRow.locator('.status-1')).toBeVisible({ timeout: 5000 })
+    await expect(updatedRow.locator('.status-dot-wrapper')).toHaveText('已通过')
 
     console.log('审核列表页测试完成')
   })
@@ -407,7 +403,7 @@ test.describe('报名审核 E2E 测试', () => {
     await expect(rejectedRow).toBeVisible({ timeout: 15000 })
 
     // 验证状态为"已驳回"
-    await expect(rejectedRow.locator('.status-2')).toBeVisible()
+    await expect(rejectedRow.locator('.status-dot-wrapper')).toHaveText('已驳回')
 
     console.log('详情页驳回测试完成')
   })

@@ -128,7 +128,7 @@ func TestSaveRegConfig_CreateWithReviewDisabled(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	mock.ExpectBegin()
-	mock.ExpectExec("UPDATE `registers` SET `status`=CASE WHEN status = 3 THEN 4 ELSE 1 END").
+	mock.ExpectExec("UPDATE `registers` SET `status`=.*supplement_time IS NULL AND status = 0").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	mock.ExpectBegin()

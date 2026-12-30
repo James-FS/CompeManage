@@ -100,7 +100,7 @@ export const getTimeState = (startTime, endTime) => {
       label: '报名截止',
       type: 'info',       // 按钮颜色：灰色
       disabled: true,     // 按钮不可点
-      tagText: '已结束',
+      tagText: '报名截止',
       tagType: 'info'
     }
   }
